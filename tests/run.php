@@ -107,6 +107,19 @@ check(decrypt('not-a-frame') === false, 'Malformed encrypted frames must fail cl
 $secret = $test_root . '/private.key';
 check(rrdp_write_secure_file($secret, 'secret', 0600) !== false, 'Private key writes should succeed');
 check((fileperms($secret) & 0777) === 0600, 'Private keys must use mode 0600');
+$registry = $test_root . '/clients';
+$clients = [];
+$updated = ['127.0.0.1' => 'fixture'];
+check(rrdp_save_client_registry($registry, $clients, $updated) && $clients === $updated, 'Publish saved clients in memory');
+require $registry;
+check($rrdp_remote_clients === $updated, 'Load the saved registry using the daemon startup format');
+
+// A directory at the target path forces replacement to fail even when tests run as root.
+check(!rrdp_save_client_registry($rra_root, $clients, []) && $clients === $updated, 'Keep the active client list when replacement fails');
+check(rrdp_save_client_registry($registry, $clients, []) && $clients === [], 'Persist removal of the last client');
+require $registry;
+check($rrdp_remote_clients === [], 'A removed client must stay removed when the registry is reloaded');
+
 $public_path  = $test_root . '/public.key';
 $private_path = $test_root . '/pair-private.key';
 check(rrdp_write_key_pair($public_path, (string) $private->getPublicKey(), $private_path, (string) $private), 'Validated key pairs should be written together');

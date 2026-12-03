@@ -655,7 +655,7 @@ function rrdp_write_secure_file($path, $contents, $mode = 0600) {
 	@chmod($temporary, $mode);
 	$written = file_put_contents($temporary, $contents, LOCK_EX);
 
-	if ($written === false || !@rename($temporary, $path)) {
+	if ($written !== strlen($contents) || !@rename($temporary, $path)) {
 		@unlink($temporary);
 
 		return false;
@@ -664,6 +664,27 @@ function rrdp_write_secure_file($path, $contents, $mode = 0600) {
 	@chmod($path, $mode);
 
 	return $written;
+}
+
+/**
+ * Publish the new client list in memory after replacing the startup file.
+ *
+ * @param string                $path
+ * @param array<string, string> $current
+ * @param array<string, string> $updated
+ *
+ * @return bool
+ */
+function rrdp_save_client_registry($path, &$current, $updated) {
+	$contents = '<?php $rrdp_remote_clients = ' . var_export($updated, true) . ';';
+
+	if (rrdp_write_secure_file($path, $contents) === false) {
+		return false;
+	}
+
+	$current = $updated;
+
+	return true;
 }
 
 /**

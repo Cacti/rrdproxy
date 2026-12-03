@@ -2251,62 +2251,62 @@ function rrdp_cmd__set_cluster($socket, $args) {
 function rrdp_cmd__set_client($socket, $args) {
 	global $rrdp_config;
 
-	$arg = array_shift($args);
+	$action = array_shift($args);
+	$clients = $rrdp_config['remote_clients'];
 
-	if (!is_null($arg)) {
-		switch($arg) {
-			case 'add':
-				if (isset($args[0]) && isset($args[1])) {
-					// Verify IP address
-					if (filter_var($args[0], FILTER_VALIDATE_IP) === false) {
-						rrdp_system__socket_write($socket, '% Invalid IP address' . NL);
+	switch ($action) {
+		case 'add':
+			if (!isset($args[0], $args[1])) {
+				rrdp_system__socket_write($socket, '% set client add <IP> <Fingerprint>' . NL);
 
-						break;
-					}
+				return;
+			}
 
-					// Verify Fingerprint Format
-					$fingerprint = trim($args[1]);
-					preg_match_all('/^([a-z0-9]{2}:){15}([a-z0-9]{2})$/', $args[1], $output_array);
+			if (filter_var($args[0], FILTER_VALIDATE_IP) === false) {
+				rrdp_system__socket_write($socket, '% Invalid IP address' . NL);
 
-					if (isset($output_array[0][0]) && $output_array[0][0] == $args[1]) {
-						// if the client IP has already been defined, then overwrite its fingerprint
-						$rrdp_config['remote_clients'][$args[0]] = $args[1];
-						// update local list of clients
-						file_put_contents('./include/clients', '<?php $rrdp_remote_clients = ' . var_export($rrdp_config['remote_clients'], true) . ';');
-						rrdp_cmd__show($socket, ['clients']);
-					} else {
-						rrdp_system__socket_write($socket, '% Invalid Fingerprint [expected: xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx]' . NL);
-					}
-				} else {
-					rrdp_system__socket_write($socket, '% set client add <IP> <Fingerprint>' . NL);
-				}
+				return;
+			}
 
-				break;
-			case 'remove':
-				if (isset($args[0])) {
-					if (isset($rrdp_config['remote_clients'][$args[0]])) {
-						unset($rrdp_config['remote_clients'][$args[0]]);
-						// update local list of clients
-						file_put_contents('./include/clients', '<?php $rrdp_remote_clients = ' . var_export($rrdp_config['remote_clients'], true) . ';');
-						rrdp_cmd__show($socket, ['clients']);
-					} else {
-						rrdp_system__socket_write($socket, '% Unknown client IP address' . NL);
-					}
-				} else {
-					rrdp_system__socket_write($socket, '% set client remove <IPv4|IPv6>' . NL);
-				}
+			if (!preg_match('/^([a-z0-9]{2}:){15}[a-z0-9]{2}$/D', $args[1])) {
+				rrdp_system__socket_write($socket, '% Invalid Fingerprint [expected: xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx]' . NL);
 
-				break;
-			default:
-				rrdp_system__socket_write($socket, '% Unrecognized command' . NL);
+				return;
+			}
 
-				break;
-		}
-	} else {
-		rrdp_system__socket_write($socket, '% Type "set client ?" for a list of subcommands' . NL);
+			$clients[$args[0]] = $args[1];
+
+			break;
+		case 'remove':
+			if (!isset($args[0])) {
+				rrdp_system__socket_write($socket, '% set client remove <IPv4|IPv6>' . NL);
+
+				return;
+			}
+
+			if (!isset($clients[$args[0]])) {
+				rrdp_system__socket_write($socket, '% Unknown client IP address' . NL);
+
+				return;
+			}
+
+			unset($clients[$args[0]]);
+
+			break;
+		default:
+			$message = $action === null ? '% Type "set client ?" for a list of subcommands' : '% Unrecognized command';
+			rrdp_system__socket_write($socket, $message . NL);
+
+			return;
 	}
 
-	return;
+	if (!rrdp_save_client_registry('./include/clients', $rrdp_config['remote_clients'], $clients)) {
+		rrdp_system__socket_write($socket, '% Unable to save client configuration' . NL);
+
+		return;
+	}
+
+	rrdp_cmd__show($socket, ['clients']);
 }
 
 /**
