@@ -1,0 +1,10 @@
+**
+!composer.json
+!composer.lock
+!rrdtool-proxy.php
+!include/
+!include/global.php
+!lib/
+!lib/*.php
+!tests/
+!tests/*.php

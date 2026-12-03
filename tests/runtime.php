@@ -182,6 +182,13 @@ try {
 	check($request("filemtime 'missing.rrd'") === RRD_ERROR, 'A missing timestamp must return an error');
 
 	if ($has_rrdtool) {
+		$created = $request('create roundtrip.rrd --start 1700000040 --step 60 DS:value:GAUGE:120:U:U RRA:AVERAGE:0.5:1:10');
+		check(str_starts_with($created, 'OK u:'), 'Create an RRD through the client connection');
+		$updated = $request('update roundtrip.rrd 1700000100:42');
+		check(str_starts_with($updated, 'OK u:'), 'Write a sample through the client connection');
+		$last = $request('lastupdate roundtrip.rrd');
+		check(preg_match('/^1700000100:\s+42\s*$/m', $last) === 1, 'Read back the timestamp and value written through the proxy');
+
 		check(str_contains($request("info $operand"), 'ds[temp].type'), 'Quoted info must reach the real RRDtool process');
 		$dump = rrdp_run_process(['rrdtool', 'dump', $rra_root . '/' . $quoted_file]);
 		check(strlen($dump['stdout']) > 655360 && str_starts_with($request("dump $operand"), $dump['stdout'] . 'OK u:'), 'Reassemble a multi-packet XML dump byte for byte');
