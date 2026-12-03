@@ -147,7 +147,11 @@ function remove_test_tree($path) {
 	rmdir($path);
 }
 
-remove_test_tree($test_root);
+try {
+	require __DIR__ . '/runtime.php';
+} finally {
+	remove_test_tree($test_root);
+}
 
 if ($failures) {
 	fwrite(STDERR, implode(PHP_EOL, $failures) . PHP_EOL);

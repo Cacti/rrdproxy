@@ -5,6 +5,11 @@ Entries are prefixed `security:`, `issue:`, or `feature:`.
 
 ## [Unreleased]
 
+- issue: Preserve quoted Cacti filenames and report failed timestamp lookups to clients.
+- issue: Complete nonblocking RRDtool writes and wait for the final response before reusing a pipe.
+- issue: Report startup failures to the launcher and drain client workers on SIGTERM.
+- issue: Hide the inactive replication listener and reject peer updates while replication is unavailable.
+
 - feature: Bump the minimum supported PHP version to 8.2.
 - feature: Upgrade the phpseclib dependency from phpseclib 3 to phpseclib 4 (Composer-managed).
 - feature: Migrate encryption from the unmaintained, manually vendored phpseclib 1.x/2.x copy to the Composer-managed phpseclib 3 package.

@@ -153,9 +153,14 @@ if (!file_exists('./include/config') || $wizard === true) {
 
 // ---------------------------- BEGIN - SYSTEM STARTUP ROUTINE --------------------------------------
 
-// fork the current process to initiate RRDproxy's master process
-$ppid = posix_getpid();
-$pid  = pcntl_fork();
+// EOF also reports a child that exits before completing startup.
+$startup = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+
+if ($startup === false) {
+	rrd_system__system_die('Unable to create the startup notification pipe.');
+}
+
+$pid = pcntl_fork();
 
 if ($pid == -1) {
 	// oops ... something went wrong :/
@@ -165,14 +170,14 @@ if ($pid == -1) {
 }
 
 if ($pid == 0) {
-	// the child should do nothing as long as the parent is still alive
+	fclose($startup[0]);
 	$sid = posix_setsid();
 	rrd_system__system_boolean_message('init: detach master process', $sid, true);
 } else {
-	// kill the parent not before the child signals being up
-	$info       = [];
-	$rrdp_state = pcntl_sigwaitinfo([SIGUSR1, SIGTERM], $info);
-	exit;
+	fclose($startup[1]);
+	$ready = fread($startup[0], 1);
+	fclose($startup[0]);
+	exit($ready === '1' ? 0 : 1);
 }
 
 // load configuration and config arrays
@@ -184,7 +189,6 @@ require_once('./include/config');
 
 // install signal handler
 pcntl_signal(SIGHUP, 'rrdp_sig_handler');
-pcntl_signal(SIGTERM, 'rrdp_sig_handler');
 pcntl_signal(SIGUSR1, 'rrdp_sig_handler');
 pcntl_signal(SIGUSR2, 'rrdp_sig_handler');
 
@@ -228,7 +232,10 @@ if (!@socket_bind($rrdp_admin, (($rrdp_config['ip_version'] == 6) ? '::1' : '127
 	rrd_system__system_die(NL . 'Unable to bind socket to \'' . $rrdp_config['address'] . ':' . $rrdp_config['port_admin'] . '\'' . NL . 'Error: ' . socket_strerror(socket_last_error()) . NL);
 }
 socket_set_nonblock($rrdp_admin);
-socket_listen($rrdp_admin);
+
+if (!socket_listen($rrdp_admin)) {
+	rrd_system__system_die('Unable to listen on the administration socket.');
+}
 rrd_system__system_boolean_message('init: tcp admin socket #' . $rrdp_admin_resource_id, $rrdp_admin, true);
 rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Start listening to port ' . $rrdp_config['address'] . ':' . $rrdp_config['port_admin'], 'SYS', SEVERITY_LEVEL_NOTIFICATION);
 
@@ -247,7 +254,10 @@ if (!@socket_bind($rrdp_client, $rrdp_config['address'], $rrdp_config['port_clie
 	rrd_system__system_die(NL . 'Unable to bind socket to \'' . $rrdp_config['address'] . ':' . $rrdp_config['port_client'] . '\'' . NL . 'Error: ' . socket_strerror(socket_last_error()) . NL);
 }
 socket_set_nonblock($rrdp_client);
-socket_listen($rrdp_client);
+
+if (!socket_listen($rrdp_client)) {
+	rrd_system__system_die('Unable to listen on the client socket.');
+}
 rrd_system__system_boolean_message('init: tcp client socket #' . $rrdp_client_resource_id, $rrdp_client, true);
 rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Start listening to port ' . $rrdp_config['address'] . ':' . $rrdp_config['port_client'], 'SYS', SEVERITY_LEVEL_NOTIFICATION);
 
@@ -326,13 +336,18 @@ $rrdp_config['max_cnn'] = intval(((int) $max_open_files[0] - (int) $open_files[0
 // return system info
 fwrite(STDOUT, rrdp_cmd__show_version($systemd) . NL);
 
-// signal the parent to exit - now we are up and ready
-@posix_kill($ppid, SIGUSR1);
-
-// create PID file for systemd
 if ($systemd) {
-	file_put_contents('./run/rrdtool-proxy.pid', posix_getpid());
+	$pid_text = (string) posix_getpid();
+
+	if (file_put_contents('./run/rrdtool-proxy.pid', $pid_text) !== strlen($pid_text)) {
+		rrd_system__system_die('Unable to write the proxy PID file.');
+	}
 }
+
+pcntl_signal(SIGTERM, 'rrdp_sig_handler', false);
+fwrite($startup[1], '1');
+fclose($startup[1]);
+
 // ---------------------------- END - SYSTEM STARTUP ROUTINE ----------------------------
 
 while ($__server_listening) {
@@ -971,17 +986,8 @@ function rrdp_system__client(&$input) {
  * @return never
  */
 function rrd_system__system_die($msg = '') {
-	global $ppid;
-
-	if (!trim($msg)) {
-		rrdp_system__logging(LOGGING_LOCATION_BUFFERED, $msg, 'SYS', SEVERITY_LEVEL_EMERGENCY);
-	}
-
-	if ($ppid) {
-		@posix_kill($ppid, SIGTERM);
-	}
-
-	die($msg);
+	fwrite(STDERR, rtrim($msg) . PHP_EOL);
+	exit(1);
 }
 
 /**
@@ -1651,7 +1657,7 @@ function rrdp_cmd__shutdown($socket, $args) {
 	global $rrdp_clients, $rrdp_admin_clients, $rrdp_ipc_sockets, $rrdp_client, $rrdp_admin, $rrdcached_pid, $microtime_start, $rrdp_process_types, $systemd;
 
 	if (!$args) {
-		$socket_resource_id = rrdp_system__get_resource_id($socket);
+		$socket_resource_id = $socket === 'SIGTERM' ? null : rrdp_system__get_resource_id($socket);
 
 		if ($socket === 'SIGTERM' || (isset($rrdp_admin_clients[$socket_resource_id]) && $rrdp_admin_clients[$socket_resource_id]['privileged'] === true)) {
 			$microtime_start = microtime(true);
@@ -1983,7 +1989,6 @@ function rrdp_cmd__show_version($systemd = false) {
 
 	$sockets = ' Open Sockets: '
 		. NL . sprintf(' Administration: [ %-20s :%-5s ]', 'localhost', $rrdp_config['port_admin'])
-		. NL . sprintf(' Replication:    [ %-20s :%-5s ]', $rrdp_address, $rrdp_config['port_server'])
 		. NL . sprintf(' Clients:        [ %-20s :%-5s ]', $rrdp_address, $rrdp_config['port_client']);
 
 	if ($systemd === false) {
@@ -2219,34 +2224,7 @@ function rrdp_cmd__set_cluster($socket, $args) {
 
 				break;
 			case 'update':
-				if (isset($args[0])) {
-					if (isset($rrdp_config['remote_proxies'][$args[0]])) {
-						unset($rrdp_config['remote_proxies'][$args[0]]);
-						// update local list of clients
-						file_put_contents('./include/proxies', '<?php $rrdp_remote_proxies = ' . var_export($rrdp_config['remote_proxies'], true) . ';');
-
-						// inform replication processes
-						$key = $rrdp_clients[$rrdp_repl_master_pid]['ipc'];
-
-						if (isset($rrdp_ipc_sockets[$key]) && rrdp_system__is_resource($rrdp_ipc_sockets[$key][1])) {
-							@socket_write($rrdp_ipc_sockets[$key][1], serialize(['type' => 'reload_proxy_list']) . NL);
-						}
-						$key = $rrdp_clients[$rrdp_repl_slave_pid]['ipc'];
-
-						if (isset($rrdp_ipc_sockets[$key]) && rrdp_system__is_resource($rrdp_ipc_sockets[$key][1])) {
-							@socket_write($rrdp_ipc_sockets[$key][1], serialize(['type' => 'reload_proxy_list']) . NL);
-						}
-
-						// destroy replication data
-						if (is_dir('./msr/' . $args[0])) {
-							rmdir('./msr/' . $args[0]);
-						}
-					} else {
-						rrdp_system__socket_write($socket, '% Unknown server IP address' . NL);
-					}
-				} else {
-					rrdp_system__socket_write($socket, '% set server remove <IPv4|IPv6>' . NL);
-				}
+				rrdp_system__socket_write($socket, '% Peer updates are unavailable while replication is disabled.' . NL);
 
 				break;
 			default:
@@ -2529,9 +2507,10 @@ function handle_child_processes($ipc_sockets, $type, $ssock = false, $arg1 = fal
 
 		// install signal handler
 		pcntl_signal(SIGHUP,  '__sig_handler');
-		pcntl_signal(SIGTERM, '__sig_handler');
+		pcntl_signal(SIGTERM, '__sig_handler', false);
 		pcntl_signal(SIGUSR1, '__sig_handler');
 		pcntl_signal(SIGUSR2, '__sig_handler');
+		pcntl_async_signals(true);
 
 		set_error_handler('__errorHandler');
 

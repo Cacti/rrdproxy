@@ -185,7 +185,6 @@ rrdp#sh version
 
  Server IP [192.168.10.10]
  Administration: [localhost       :40303]
- Replication:    [192.168.10.10   :40302]
  Clients:        [192.168.10.10   :40301]
 
 rrdp#
