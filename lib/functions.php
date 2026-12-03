@@ -77,114 +77,101 @@ function rrdtool_pipe_close($process) {
  * @return bool|string|null
  */
 function rrdtool_pipe_execute($command, $pipes, $socket, $client_public_key, $compression, $silent_mode = false, $terminator = "_EOT_\r\n") {
-	$return_code = fwrite($pipes[0], $command);
+	$timeout = max(1, (int) ini_get('default_socket_timeout'));
+	$length  = strlen($command);
+	$except  = null;
 
-	if ($return_code === false) {
-		// pipe broken
-		__logging(LOGGING_LOCATION_BUFFERED, 'RRDTOOL PIPE BROKEN caused by: ' . $command, 'IPC', SEVERITY_LEVEL_ALERT);
+	for ($offset = 0; $offset < $length; $offset += $written) {
+		$read  = null;
+		$write = [$pipes[0]];
 
-		return null;
+		if (stream_select($read, $write, $except, $timeout) !== 1) {
+			return null;
+		}
+
+		$written = fwrite($pipes[0], substr($command, $offset, 8192));
+
+		if ($written === false || $written === 0) {
+			return null;
+		}
 	}
 
 	$buffer          = '';
-	$packets         = 0;
+	$first_packet    = true;
 	$max_buffer_size = $compression ? 655360 : 65536;
+	$write           = null;
 
-	while (!feof($pipes[1])) {
+	while (true) {
+		$read = [$pipes[1]];
+
+		if (stream_select($read, $write, $except, $timeout) !== 1) {
+			return null;
+		}
+
 		$stdout = fread($pipes[1], 8192);
 
-		if ($stdout) {
-			$buffer .= $stdout;
+		if ($stdout === false || $stdout === '') {
+			return null;
 		}
 
-		if (substr_count($buffer, 'OK u')) {
-			$buffer = trim($buffer);
+		$buffer .= $stdout;
+		// PNG ends immediately before the timings, without a separating newline.
+		$boundary = $first_packet ? '(?:^|(?<=\n))' : '(?<=\n)';
+		$terminal = str_ends_with($buffer, "\n") && preg_match(
+			'~(?:' . $boundary . '(OK u:[\d.]+ s:[\d.]+ r:[\d.]+|ERROR:[^\r\n]*)|(?<=IEND\xaeB\x60\x82)(OK u:[\d.]+ s:[\d.]+ r:[\d.]+))\r?\n\z~D',
+			$buffer, $status, PREG_OFFSET_CAPTURE
+		);
 
-			if (!$silent_mode) {
-				if ($compression) {
-					$buffer_length = strlen($buffer);
-					$buffer        = gzencode($buffer,1);
+		if ($terminal) {
+			$success = str_starts_with($status[0][0], 'OK');
+			$packet  = rtrim($buffer, "\r\n");
 
-					if ($buffer === false) {
-						__logging(LOGGING_LOCATION_BUFFERED, 'COMPRESSION ERROR', 'IPC', SEVERITY_LEVEL_EMERGENCY);
+			if (isset($status[2]) && $socket !== false) {
+				// Cacti expects the status on its own line in the decrypted frame.
+				$packet = substr_replace($packet, "\n", $status[2][1], 0);
+			}
+		} elseif (strlen($buffer) > $max_buffer_size && ($socket !== false || $silent_mode)) {
+			// Keep the final line boundary and any fragmented status for the next read.
+			$split = strrpos($buffer, "\n");
 
-						return true;
-					}
-
-					$buffer_length_new = strlen($buffer);
-
-					rrdp_system__socket_write($socket, encrypt($buffer, $client_public_key) . $terminator);
-					$packets++;
-
-					__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_OK . ', payload: ' . $buffer_length_new . ' Bytes, compression: on , ratio: ' . round(($buffer_length / $buffer_length_new),2) . ' , packets: ' . $packets, 'IPC', SEVERITY_LEVEL_DEBUG);
-				} else {
-					if (rrdp_system__is_resource($socket) === true) {
-						$buffer_length = strlen($buffer);
-
-						rrdp_system__socket_write($socket, encrypt($buffer, $client_public_key) . $terminator);
-						$packets++;
-
-						__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_OK . ', payload: ' . $buffer_length . ' Bytes, compression: off' . ' , packets: ' . $packets, 'IPC', SEVERITY_LEVEL_DEBUG);
-					} else {
-						return $buffer;
-					}
+			if ($split === false || $split === 0) {
+				if (str_starts_with(ltrim($buffer, "\n"), 'ERROR:')) {
+					continue;
 				}
+
+				$split = strlen($buffer) - 128;
 			} else {
-				__logging(LOGGING_LOCATION_BUFFERED, 'NO RESPONSE (silent_mode=1) ' . 'Status: ' . RRD_OK, 'IPC', SEVERITY_LEVEL_DEBUG);
+				$split = min($split, strlen($buffer) - 128);
 			}
 
-			return true;
-		}
-
-		if (substr_count($buffer, 'ERROR')) {
-			if (!$silent_mode) {
-				if (rrdp_system__is_resource($socket) === true) {
-					__logging(LOGGING_LOCATION_BUFFERED, $buffer, 'IPC', SEVERITY_LEVEL_DEBUG);
-
-					rrdp_system__socket_write($socket, encrypt((($compression === true) ? gzencode($buffer,1) : $buffer), $client_public_key) . $terminator);
-				}
-			} else {
-				__logging(LOGGING_LOCATION_BUFFERED, 'NO RESPONSE (silent_mode=1) ' . 'Status: ' . RRD_ERROR, 'IPC', SEVERITY_LEVEL_DEBUG);
-			}
-
-			return false;
+			$packet       = substr($buffer, 0, $split);
+			$buffer       = substr($buffer, $split);
+			$first_packet = false;
 		} else {
-			if (strlen($buffer) <= $max_buffer_size | rrdp_system__is_resource($socket) === false) {
-				continue;
-			} else {
-				if (!$silent_mode) {
-					if ($compression) {
-						$buffer_length = strlen($buffer);
-						$buffer        = gzencode($buffer,1);
+			continue;
+		}
 
-						if ($buffer === false) {
-							__logging(LOGGING_LOCATION_BUFFERED, 'COMPRESSION ERROR', 'IPC', SEVERITY_LEVEL_EMERGENCY);
+		if (!$silent_mode && $socket !== false) {
+			$payload = $compression ? gzencode($packet, 1) : $packet;
+			$frame   = $payload !== false ? encrypt($payload, $client_public_key) : false;
 
-							return true;
-						}
-
-						$buffer_length_new = strlen($buffer);
-
-						rrdp_system__socket_write($socket, encrypt($buffer, $client_public_key) . "_EOP_\r\n");
-						$packets++;
-
-						__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_OK . ', payload: ' . $buffer_length_new . ' Bytes, compression: on , ratio: ' . round(($buffer_length / $buffer_length_new),2), 'IPC', SEVERITY_LEVEL_DEBUG);
-					} else {
-						$buffer_length = strlen($buffer);
-
-						rrdp_system__socket_write($socket, encrypt($buffer, $client_public_key) . "_EOP_\r\n");
-						$packets++;
-
-						__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_OK . ', payload: ' . $buffer_length . ' Bytes, compression: off', 'IPC', SEVERITY_LEVEL_DEBUG);
-					}
-				}
-
-				$buffer = '';
+			if ($frame === false || rrdp_socket_write_all($socket, $frame . ($terminal ? $terminator : "_EOP_\r\n")) === false) {
+				return null;
 			}
+		}
+
+		if ($socket !== false || $silent_mode) {
+			__logging(LOGGING_LOCATION_BUFFERED, ($silent_mode ? 'Silent response' : 'Response') . ' (' . strlen($packet) . ' bytes): ' . ($terminal ? ($success ? RRD_OK : RRD_ERROR) : 'continued'), 'IPC', SEVERITY_LEVEL_DEBUG);
+		}
+
+		if ($terminal) {
+			if ($success && !$silent_mode && $socket === false) {
+				return $packet;
+			}
+
+			return $success;
 		}
 	}
-
-	return null;
 }
 
 /**
@@ -413,6 +400,75 @@ function rrdp_command_has_unsafe_path($command) {
 }
 
 /**
+ * Decode Cacti's quoted arguments without invoking a shell.
+ *
+ * @param string $input
+ *
+ * @return list<string>|false
+ */
+function rrdp_command_arguments($input) {
+	if (strpbrk($input, "\0\r\n") !== false) {
+		return false;
+	}
+
+	$args   = [];
+	$value  = '';
+	$quote  = '';
+	$active = false;
+	$length = strlen($input);
+
+	for ($i = 0; $i < $length; $i++) {
+		$c = $input[$i];
+
+		if ($quote !== '') {
+			if ($c === $quote) {
+				$quote = '';
+			} else {
+				$value .= $c;
+			}
+		} elseif ($c === ' ' || $c === "\t") {
+			if ($active) {
+				$args[] = $value;
+				$value  = '';
+				$active = false;
+			}
+		} else {
+			$active = true;
+
+			if ($c === "'" || $c === '"') {
+				$quote = $c;
+			} elseif ($c === '\\' && ($input[$i + 1] ?? '') === "'") {
+				// escapeshellarg() joins single-quoted segments around an apostrophe.
+				$value .= $input[++$i];
+			} else {
+				$value .= $c;
+			}
+		}
+	}
+
+	if ($active) {
+		$args[] = $value;
+	}
+
+	return $quote === '' ? $args : false;
+}
+
+/**
+ * Quote one decoded operand for RRDtool's stdin argument parser.
+ *
+ * @param string $value
+ *
+ * @return string
+ */
+function rrdp_pipe_argument($value) {
+	if ($value !== '' && strpbrk($value, " \t'\"") === false) {
+		return $value;
+	}
+
+	return "'" . str_replace("'", "'\"'\"'", $value) . "'";
+}
+
+/**
  * Resolves every RRD file path operand referenced by an RRDtool command (the
  * leading bare file argument(s), e.g. for update/fetch/dump/restore, and any
  * DEF:/SDEF: clauses used by graph/graphv/xport) against the RRA root, and
@@ -444,7 +500,7 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 		'flushcached' => [true],
 	];
 
-	$tokens = preg_split('/\s+/', trim((string) $cmd_options), -1, PREG_SPLIT_NO_EMPTY);
+	$tokens = rrdp_command_arguments($cmd_options);
 
 	if ($tokens === false) {
 		return false;
@@ -454,6 +510,16 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 	$operand_index    = 0;
 
 	foreach ($tokens as $index => $token) {
+		if (rrdp_command_has_unsafe_path($token)) {
+			return false;
+		}
+
+		if ($index === 0 && $token === '-' && in_array($cmd, ['graph', 'graphv'], true)) {
+			$operand_index++;
+
+			continue;
+		}
+
 		if (preg_match('/^((?:DEF|SDEF):[^=]+=)([^:]+)(:.*)$/i', $token, $matches) === 1) {
 			$resolved = rrdp_resolve_rra_path($matches[2]);
 
@@ -466,7 +532,7 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 			continue;
 		}
 
-		if ($token[0] === '-' || preg_match('/^(?:CDEF|VDEF):/i', $token) === 1) {
+		if (str_starts_with($token, '-') || preg_match('/^(?:CDEF|VDEF):/i', $token) === 1) {
 			continue;
 		}
 
@@ -482,7 +548,7 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 		}
 	}
 
-	return implode(' ', $tokens);
+	return implode(' ', array_map('rrdp_pipe_argument', $tokens));
 }
 
 /**

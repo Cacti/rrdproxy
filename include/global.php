@@ -283,7 +283,7 @@ $rrdp_help_messages = [
 						'?'   => [
 							'add'   => 'Add a trusted peer',
 							'remove'=> 'Remove a trusted peer connection',
-							'update'=> 'Update IP address or fingerprint of a registered peer',
+							'update'=> 'Peer updates are unavailable while replication is disabled',
 						],
 					],
 					'logging'=> [

@@ -25,6 +25,23 @@ A local service port is provided to allow administrators are able to access a
 separate command line interface which provides easy access to configure and
 debug the proxy.
 
+## Run the end-to-end tests
+
+From the repository root, build the test image and run it with an isolated network.
+
+```sh
+docker build -f tests/Dockerfile -t rrdproxy-e2e .
+docker run --rm --init --network none --read-only --tmpfs /tmp:mode=1777 rrdproxy-e2e
+```
+
+The image defaults to PHP 8.2. Add `--build-arg PHP_VERSION=8.6` to the build
+command to test PHP 8.6. The build downloads the locked runtime dependencies.
+The tests run as an unprivileged user, start a daemon on loopback, connect a
+registered test client, and create, update, and read back an RRD. They also
+check graph and dump responses and shut down the daemon with a client connected.
+The container writes its fixtures to temporary storage and exits with the
+test result.
+
 ## Contribute
 
 Get involved in development by participating in active development on
@@ -185,7 +202,6 @@ rrdp#sh version
 
  Server IP [192.168.10.10]
  Administration: [localhost       :40303]
- Replication:    [192.168.10.10   :40302]
  Clients:        [192.168.10.10   :40301]
 
 rrdp#

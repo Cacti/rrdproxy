@@ -287,6 +287,7 @@ function interact($socket_client) {
 												// RRDtool pipe broken
 												rrdp_system__count('rrd_pipe_broken');
 												rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . 'RRDTOOL_PIPE_BROKEN', $client_public_key) . $end_of_sequence);
+												proc_terminate($rrdtool_process);
 												rrdtool_pipe_close($rrdtool_process);
 												$rrdtool_process = false;
 											} else {
@@ -300,7 +301,13 @@ function interact($socket_client) {
 											break 4;
 										} elseif (in_array($cmd, $rrdtool_custom_cmds, true)) {
 											$rrdp_exec_status = false;
-											$options          = explode(' ', $cmd_options);
+											$options          = rrdp_command_arguments($cmd_options);
+
+											if ($options === false) {
+												rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' Invalid command arguments', $client_public_key) . $end_of_sequence);
+
+												continue;
+											}
 
 											switch ($cmd) {
 												case 'setenv':
@@ -393,10 +400,11 @@ function interact($socket_client) {
 												case 'filemtime':
 													$path = __sizeof($options) === 1 ? rrdp_resolve_rra_path($options[0]) : false;
 
-													$rrdp_exec_return = $path !== false ? filemtime($path) : false;
+													$mtime    = $path !== false ? filemtime($path) : false;
+													$response = $mtime === false ? RRD_ERROR : $mtime . "\r\n" . RRD_OK;
 
-													rrdp_system__socket_write($socket_client, encrypt($rrdp_exec_return . "\r\n" . RRD_OK, $client_public_key) . $end_of_sequence);
-													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . $rrdp_exec_return . "\r\n" . RRD_OK, 'IPC', SEVERITY_LEVEL_DEBUG);
+													rrdp_system__socket_write($socket_client, encrypt($response, $client_public_key) . $end_of_sequence);
+													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . $response, 'IPC', SEVERITY_LEVEL_DEBUG);
 
 													break;
 												case 'file_exists':
