@@ -1,0 +1,21 @@
+name: Composer audit
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Audit locked production and development dependencies
+        run: docker run --rm --volume "$PWD:/app:ro" --workdir /app composer:2 audit --locked --abandoned=fail

@@ -35,7 +35,6 @@
         "ext-pcntl": "*",
         "ext-posix": "*",
         "ext-sockets": "*",
-        "pear/net_dns2": "^2.0",
         "phpseclib/phpseclib": "^4.0"
     },
     "suggest": {
