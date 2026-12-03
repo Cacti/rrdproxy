@@ -10,3 +10,5 @@ include/config
 include/clients
 include/proxies
 include/clients
+
+/.php-cs-fixer.cache
