@@ -2,7 +2,7 @@
 
 RRDtool Proxy Server (rrdp) is a standalone PHP daemon that lets Cacti offload RRDtool
 file access to a remote host, with RSA + fresh-session-AES encrypted client traffic. See
-[README.md](../README.md) for the full feature/protocol overview before making
+[README.md](README.md) for the full feature/protocol overview before making
 security-sensitive changes.
 
 ## Architecture
@@ -56,13 +56,18 @@ security-sensitive changes.
 - New feature/security/behavior changes should get an entry in `CHANGELOG.md` under
   `[Unreleased]`, prefixed `feature:`, `issue:`, or `security:`.
 
+### JavaScript
+
+- Use jQuery for all JavaScript DOM selection and manipulation, and always reference it through the `$` alias, for example `$('#id')`, `$('.class').addClass('active')`, and `$(document).on('click', '.selector', handler)`.
+- Do not use native DOM APIs to select or manipulate elements (`document.getElementById()`, `document.querySelector()`/`querySelectorAll()`, `getElementsByClassName()`, `innerHTML`, `classList`, `element.style`, `addEventListener()`, and similar), and do not write the long-form `jQuery(...)` in place of `$`.
+
 ## Repo Hygiene
 
 - `.gitignore` starts with a bare `.git*` line (to ignore stray `.git-*` scratch files),
   which also silently matches `.gitattributes` and the `.github/` directory itself unless
   negated. The negations (`!.github/`, `!.gitattributes`) are already present immediately
   below it — if you ever touch `.gitignore`, keep those negation lines, otherwise new
-  `.github/**` files (workflows, this instructions file, PR templates) or `.gitattributes`
+  `.github/**` files (workflows, PR templates) or `.gitattributes`
   edits will silently fail to `git add` with no error.
 - `.gitattributes` is `* text=auto eol=lf` — this repo standardizes on LF line endings.
 - `main` and `develop` have diverged (as of 2026-09, `main` predates the `.gitattributes`/
