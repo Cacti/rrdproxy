@@ -79,7 +79,7 @@ All minimum requirements must be met, though the following are more optional:
 
 - RRDtool 1.7 or higher
 
-- Cacti 1.2.7
+- Cacti 1.2.32 or higher
 
 ## Usage
 
