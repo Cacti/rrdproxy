@@ -56,10 +56,7 @@
     "prefer-stable": true,
     "config": {
         "sort-packages": true,
-		"vendor-dir": "vendor",
-        "allow-plugins": {
-            "pestphp/pest-plugin": true
-        }
+		"vendor-dir": "vendor"
     },
     "scripts": {
 		"test": "php tests/run.php",
