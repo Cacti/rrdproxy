@@ -763,14 +763,14 @@ function rrdp_msr__block_write() {
 						}
 
 						$msr_file = $msr_sub_folder . '/' . $timeframe;
-						$msr_new  = !file_exists($msr_file);
-						$fp       = fopen($msr_file, 'a');
+
+						// create owner-only from the start, and tighten files that already exist
+						$old_umask = umask(0077);
+						$fp        = fopen($msr_file, 'a');
+						umask($old_umask);
 
 						if ($fp !== false) {
-							if ($msr_new) {
-								@chmod($msr_file, 0600);
-							}
-
+							@chmod($msr_file, 0600);
 							fwrite($fp, $buffer);
 							fclose($fp);
 						}

@@ -93,6 +93,14 @@ check(is_string(rrdp_resolve_command_paths('graph', 'out.png HRULE:1#ff0000')), 
 check(rrdp_resolve_command_paths('create', 'evil.php DS:v:GAUGE:120:U:U RRA:AVERAGE:0.5:1:10') === false, 'create must only write .rrd files');
 check(rrdp_resolve_command_paths('dump', 'sample.rrd evil.php') === false, 'dump must only write .xml files');
 check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd sample.xml')), 'dump to an XML file beneath the RRA root is allowed');
+check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd --header none')), 'A separate dump header value is not an output file');
+check(is_string(rrdp_resolve_command_paths('dump', '-h none sample.rrd')), 'A short dump header value before the RRD is not an operand');
+
+file_put_contents($rra_root . '/target.php', '<?php');
+
+if (@symlink($rra_root . '/target.php', $rra_root . '/alias.xml')) {
+	check(rrdp_resolve_command_paths('dump', 'sample.rrd alias.xml') === false, 'A symlink must not alias a disallowed output file type');
+}
 check(rrdp_escape_control_chars("a\r\nb\e[31m") === 'a\x0d\x0ab\x1b[31m', 'Log text must not carry raw control characters');
 
 $options = rrdp_parse_removespikes_options('-R=sample.rrd --method=stddev --dryrun');

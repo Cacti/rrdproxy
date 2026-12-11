@@ -516,10 +516,18 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 
 	$must_exist_list = $leading_file_operands[$cmd] ?? [];
 	$operand_index    = 0;
+	$skip_value       = false;
 
 	foreach ($tokens as $index => $token) {
 		if (rrdp_command_has_unsafe_path($token)) {
 			return false;
+		}
+
+		// the value of a separately-written option (dump --header none) is not a file operand
+		if ($skip_value) {
+			$skip_value = false;
+
+			continue;
 		}
 
 		// the proxy chooses the RRDcached connection; clients may not point RRDtool at another daemon.
@@ -529,6 +537,12 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 		if (preg_match('/^--daemon(?:=|$)/', $token) === 1
 			|| (preg_match('/^-([A-Za-z]+)/', $token, $short_flags) === 1 && str_contains($short_flags[1], $daemon_flag))) {
 			return false;
+		}
+
+		if ($cmd === 'dump' && in_array($token, ['--header', '-h'], true)) {
+			$skip_value = true;
+
+			continue;
 		}
 
 		if ($index === 0 && $token === '-' && in_array($cmd, ['graph', 'graphv'], true)) {
@@ -569,6 +583,11 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 			$resolved = rrdp_resolve_rra_path($token, $must_exist_list[$operand_index]);
 
 			if ($resolved === false) {
+				return false;
+			}
+
+			// check the resolved target too, so an in-root symlink cannot alias a disallowed file type
+			if ($allowed_types !== null && !in_array(strtolower(pathinfo($resolved, PATHINFO_EXTENSION)), $allowed_types, true)) {
 				return false;
 			}
 
