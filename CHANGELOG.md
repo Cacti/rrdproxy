@@ -1,9 +1,5 @@
 ## ChangeLog
 
---- 1.2.33 ---
-
-* issue: Accept graph titles, labels, watermarks, legends and comments that name a path, such as a disk-space graph for /var, while still confining output files, DEF data sources and option file paths to the RRA root; text options are recognised in their attached --option=value form
-
 --- 1.2.32 ---
 
 * security: Confine RRDtool and filesystem operations to the configured RRA root and reject path traversal, absolute paths and embedded command framing
@@ -33,6 +29,7 @@
 * issue#27: Run the end-to-end runtime suite on PHP 8.2 and 8.6 and a full lockfile Composer audit on pull requests and pushes to develop, and schedule weekly Composer updates
 * issue#28: Refresh the locked Composer dependencies and remove the unused pear/net_dns2 requirement
 * issue#30: Save the client list atomically before publishing it to the running daemon, so a failed save reports an error and keeps the previous list active
+* issue: Accept graph titles, labels, watermarks, legends and comments that name a path, such as a disk-space graph for /var, while still confining output files, DEF data sources and option file paths to the RRA root; text options are recognised in their attached --option=value form
 * issue: Fix the RSA fingerprint validation regex in the wizard and admin console that rejected valid fingerprints
 * issue: Fix the replicator and MSR peer authentication calling phpseclib 1.x/2.x-only methods (loadKey(), loadPulicKey(), getPublicKeyFingerprint()) that fataled at runtime
 * issue: Pass the full child-process environment to removespikes instead of the subset populated in $_ENV
