@@ -572,12 +572,24 @@ function backupRRDFile($rrdfile) {
 
 	$canonical_backupdir = realpath($backupdir);
 
+	// a missing backup directory must fail instead of backing up somewhere unexpected
+	if ($canonical_backupdir === false || !is_dir($canonical_backupdir)) {
+		return false;
+	}
+
 	// a shared directory (the temp dir under any alias, or any world-writable directory) needs an
 	// unpredictable, exclusively created name
-	if ($canonical_backupdir === false || $canonical_backupdir === realpath($tempdir) || (fileperms($canonical_backupdir) & 0002)) {
-		$target = tempnam($backupdir, basename($rrdfile) . '.');
+	if ($canonical_backupdir === realpath($tempdir) || (fileperms($canonical_backupdir) & 0002)) {
+		$target = tempnam($canonical_backupdir, basename($rrdfile) . '.');
 
 		if ($target === false) {
+			return false;
+		}
+
+		// tempnam() silently falls back to the system temp directory; only accept a file in the backup directory
+		if (dirname((string) realpath($target)) !== $canonical_backupdir) {
+			@unlink($target);
+
 			return false;
 		}
 
