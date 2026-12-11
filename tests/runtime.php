@@ -201,6 +201,7 @@ try {
 		check(strlen($dump['stdout']) > 655360 && str_starts_with($request("dump $operand"), $dump['stdout'] . 'OK u:'), 'Reassemble a multi-packet XML dump byte for byte');
 		$graph = $request('graph - HRULE:1#ff0000');
 		check(str_starts_with($graph, "\x89PNG") && str_contains($graph, "IEND\xaeB\x60\x82\nOK u:"), 'Preserve PNG bytes and put the protocol status on its own line');
+		check(str_starts_with($request("graph - '--title=Used space - /var' 'COMMENT:Filesystem /' HRULE:1#ff0000"), "\x89PNG"), 'Render a graph whose title and comment name mount points');
 	}
 
 	$flood = stream_socket_client('tcp://' . $client_address);

@@ -392,11 +392,22 @@ function rrdp_path_is_within($path, $base) {
  * @return bool
  */
 function rrdp_command_has_unsafe_path($command) {
-	return str_contains($command, "\0")
-		|| str_contains($command, "\r")
-		|| str_contains($command, "\n")
+	return rrdp_command_has_unsafe_framing($command)
 		|| preg_match('~(^|[[:space:]=:,\\\\/])\.\.([\\\\/]|$)~', $command)        === 1
 		|| preg_match('~(^|[[:space:]=:,])(?:/|\\\\|[A-Za-z]:[\\\\/])~', $command) === 1;
+}
+
+/**
+ * Detects null bytes or line breaks that would frame a second command on the RRDtool pipe.
+ *
+ * @param string $command
+ *
+ * @return bool
+ */
+function rrdp_command_has_unsafe_framing($command) {
+	return str_contains($command, "\0")
+		|| str_contains($command, "\r")
+		|| str_contains($command, "\n");
 }
 
 /**
@@ -527,9 +538,28 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 	$skip_value       = false;
 	$options_ended    = false;
 	$graph_command    = in_array($cmd, ['graph', 'graphv', 'xport'], true);
+	$expect_text      = false;
+
+	// display text in graph commands (titles, labels, legends, comments) may name a path such as a
+	// mount point; RRDtool only prints it, so it is exempt from the path check below
+	static $graph_text_options  = ['--title', '-t', '--vertical-label', '-v', '--watermark', '-W', '--right-axis-label'];
+	static $graph_text_attached = '/^--(?:title|vertical-label|watermark|right-axis-label)=/';
+	static $graph_text_elements = '/^(?:COMMENT|GPRINT|PRINT|LINE[0-9.]*|AREA|STACK|TICK|HRULE|VRULE|TEXTALIGN|XPORT):/';
 
 	foreach ($tokens as $index => $token) {
-		if (rrdp_command_has_unsafe_path($token)) {
+		$text_token  = $expect_text;
+		$expect_text = false;
+
+		// the output file of graph and graphv is never display text
+		if ($graph_command && ($cmd === 'xport' || $operand_index > 0)) {
+			if (preg_match($graph_text_attached, $token) === 1 || preg_match($graph_text_elements, $token) === 1) {
+				$text_token = true;
+			} elseif ($cmd !== 'xport' && in_array($token, $graph_text_options, true)) {
+				$expect_text = true;
+			}
+		}
+
+		if ($text_token ? rrdp_command_has_unsafe_framing($token) : rrdp_command_has_unsafe_path($token)) {
 			return false;
 		}
 

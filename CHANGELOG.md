@@ -1,5 +1,9 @@
 ## ChangeLog
 
+--- 1.2.33 ---
+
+* issue: Accept graph titles, labels, legends and comments that name a path, such as a disk-space graph for /var, while still confining output files, DEF data sources and option file paths to the RRA root
+
 --- 1.2.32 ---
 
 * security: Confine RRDtool and filesystem operations to the configured RRA root and reject path traversal, absolute paths and embedded command framing
