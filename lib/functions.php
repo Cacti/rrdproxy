@@ -547,8 +547,19 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 	static $graph_text_elements = '/^(?:COMMENT|GPRINT|PRINT|LINE[0-9.]*|AREA|STACK|TICK|HRULE|VRULE|TEXTALIGN|XPORT):/';
 
 	foreach ($tokens as $index => $token) {
-		$text_token  = $expect_text;
-		$expect_text = false;
+		// a value consumed by a text option (--title <text>) is only display text: RRDtool does not
+		// parse it as an option or operand, so neither does the proxy
+		if ($expect_text) {
+			$expect_text = false;
+
+			if (rrdp_command_has_unsafe_framing($token)) {
+				return false;
+			}
+
+			continue;
+		}
+
+		$text_token = false;
 
 		// the output file of graph and graphv is never display text
 		if ($graph_command && ($cmd === 'xport' || $operand_index > 0)) {

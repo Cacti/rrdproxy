@@ -90,6 +90,9 @@ check(rrdp_resolve_command_paths('graph', '- DEF:a=/etc/outside.rrd:temp:AVERAGE
 check(rrdp_resolve_command_paths('graph', '- --font TITLE:12:/tmp/font.ttf HRULE:1#ff0000') === false, 'A font file path is still rejected');
 check(rrdp_resolve_command_paths('graph', "'/tmp/Used on /var.png' HRULE:1#ff0000") === false, 'The graph output file is never treated as text');
 check(rrdp_resolve_command_paths('create', 'new.rrd --template /etc/outside.rrd DS:v:GAUGE:120:U:U RRA:AVERAGE:0.5:1:10') === false, 'A create template path is still confined');
+check(rrdp_resolve_command_paths('graph', '- --title --title --font=TITLE:12:/tmp/font.ttf HRULE:1#ff0000') === false, 'A title value must not re-arm the text exemption for the next option');
+check(is_string(rrdp_resolve_command_paths('graph', "- --title 'DEF:a=/var/sample.rrd:temp:AVERAGE' HRULE:1#ff0000")), 'A literal title that looks like a DEF is display text');
+check(is_string(rrdp_resolve_command_paths('graph', "- --title '-disk /var' HRULE:1#ff0000")), 'A literal title that starts with a dash is display text');
 
 check(rrdp_resolve_command_paths('update', 'sample.rrd --daemon=example.net:42217 N:1') === false, 'Clients must not redirect RRDtool to another RRDcached daemon');
 check(rrdp_resolve_command_paths('update', 'sample.rrd -d example.net:42217 N:1') === false, 'The short daemon option must be rejected');
