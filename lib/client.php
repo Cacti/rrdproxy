@@ -120,8 +120,18 @@ function interact($socket_client) {
 						} else {
 							$input .= $recv;
 							$max_input_size = $client_authenticated ? RRDP_MAX_REQUEST_SIZE : RRDP_MAX_KEY_SIZE;
+							$has_delimiter  = strpos($input, $end_of_sequence) !== false;
 
-							if (strpos($input, $end_of_sequence) !== false) { // end of one or more transactions detected
+							// enforce the frame limit before the delimiter arrives, so a sender cannot grow the buffer without bound
+							if (!$has_delimiter && strlen($input) > $max_input_size + strlen($end_of_sequence)) {
+								rrdp_system__socket_write($socket_client, (($client_authenticated) ? encrypt(RRD_ERROR . ' Request too large', $client_public_key) : RRD_ERROR . ' Request too large') . $end_of_sequence);
+								__logging(LOGGING_LOCATION_BUFFERED, 'Client request exceeded the maximum frame size', 'IPC', SEVERITY_LEVEL_WARNING);
+								$rrdp_status['status'] = 'CLOSEDOWN_BY_VIOLATION';
+
+								break 3;
+							}
+
+							if ($has_delimiter) { // end of one or more transactions detected
 								rrdp_system__count('bytes_received', rrdp_system__calc_bytes($input));
 
 								$transactions = explode($end_of_sequence, $input);
@@ -338,11 +348,11 @@ function interact($socket_client) {
 													if (__sizeof($options) == 2 && in_array($options[0], $rrdp_client_cnn_params, true)) {
 														if ($options[0] == 'timeout') {
 															if (in_array($options[1], ['null', 'off', 'disabled', '-1'], true)) {
-																$tv_sec = null;
-																rrdp_system__socket_write($socket_client, encrypt("% Timeout disabled.\n" . RRD_OK, $client_public_key) . $end_of_sequence);
+																$tv_sec = RRDP_MAX_CLIENT_TIMEOUT;
+																rrdp_system__socket_write($socket_client, encrypt('% Timeout ' . $tv_sec . "s.\n" . RRD_OK, $client_public_key) . $end_of_sequence);
 																__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_OK, 'IPC', SEVERITY_LEVEL_DEBUG);
 															} elseif (is_numeric($options[1])) {
-																$tv_sec = abs($options[1]);
+																$tv_sec = (int) min(abs((float) $options[1]), RRDP_MAX_CLIENT_TIMEOUT);
 																rrdp_system__socket_write($socket_client, encrypt('% Timeout ' . $tv_sec . "s.\n" . RRD_OK, $client_public_key) . $end_of_sequence);
 																__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_OK, 'IPC', SEVERITY_LEVEL_DEBUG);
 															} else {
@@ -553,7 +563,7 @@ function interact($socket_client) {
 							if (substr($input, -1) == "\n") {
 								rrdp_system__count('bytes_received', rrdp_system__calc_bytes($input));
 
-								$status = unserialize(trim($input));
+								$status = unserialize(trim($input), ['allowed_classes' => false]);
 
 								if ($status !== false && $status['type']) {
 									switch($status['type']) {

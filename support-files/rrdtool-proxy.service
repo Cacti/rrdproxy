@@ -15,6 +15,26 @@ TimeoutStopSec=30
 ExecStart=/usr/bin/env php ./rrdtool-proxy.php -s
 PIDFile=/home/cacti/cacti/devtool/rrdproxy/run/rrdtool-proxy.pid
 
+# Sandboxing. If the RRA directory lives under /usr, /boot or /etc, add it with ReadWritePaths=.
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+
 [Install]
 Alias=rrdp.service
 WantedBy=multi-user.target

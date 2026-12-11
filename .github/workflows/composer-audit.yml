@@ -18,4 +18,4 @@ jobs:
         with:
           persist-credentials: false
       - name: Audit locked production and development dependencies
-        run: docker run --rm --volume "$PWD:/app:ro" --workdir /app composer:2 audit --locked --abandoned=fail
+        run: docker run --rm --volume "$PWD:/app:ro" --workdir /app composer:2@sha256:faffbcaa22e8687143d4d26d474105f78a9ab13cd2835e3292b52d2768d75e50 audit --locked --abandoned=fail

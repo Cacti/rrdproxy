@@ -162,7 +162,7 @@ function interact() {
 							$input .= $recv;
 
 							if (substr($input, -1) == "\n") {
-								$status = unserialize(trim($input));
+								$status = unserialize(trim($input), ['allowed_classes' => false]);
 
 								if ($status !== false && $status['type']) {
 									switch($status['type']) {

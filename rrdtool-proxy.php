@@ -270,9 +270,26 @@ $rrdp_ipc_server_sockets = [];
 // start RRDCached if configured
 if ($rrdp_config['path_rrdcached']) {
 	$current_working_directory = realpath('');
-	$rrdcached_cmd             = $rrdp_config['path_rrdcached'] . ' -l unix:' . $current_working_directory . '/run/rrdcached.sock' . ' -w ' . $rrdp_config['rrdcache_update_cycle'] . ($rrdp_config['rrdcache_update_delay'] ? ' -z ' . $rrdp_config['rrdcache_update_delay'] : '') . ' -f ' . $rrdp_config['rrdcache_life_cycle'] . ' -p ' . $current_working_directory . '/run/rrdcached.pid' . ' -t ' . $rrdp_config['rrdcache_write_threads'] . ' -j ' . $current_working_directory . '/run/journal' . ' -B ' . $rrdp_config['path_rra'] . ' -O';
+	$rrdcached_cmd             = [
+		$rrdp_config['path_rrdcached'],
+		'-l', 'unix:' . $current_working_directory . '/run/rrdcached.sock',
+		'-w', (string) $rrdp_config['rrdcache_update_cycle'],
+	];
 
-	rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Initiate RRDcached daemon system startup - ' . $rrdcached_cmd, 'SYS', SEVERITY_LEVEL_INFORMATIONAL);
+	if ($rrdp_config['rrdcache_update_delay']) {
+		array_push($rrdcached_cmd, '-z', (string) $rrdp_config['rrdcache_update_delay']);
+	}
+
+	array_push($rrdcached_cmd,
+		'-f', (string) $rrdp_config['rrdcache_life_cycle'],
+		'-p', $current_working_directory . '/run/rrdcached.pid',
+		'-t', (string) $rrdp_config['rrdcache_write_threads'],
+		'-j', $current_working_directory . '/run/journal',
+		'-B', $rrdp_config['path_rra'],
+		'-O'
+	);
+
+	rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Initiate RRDcached daemon system startup - ' . implode(' ', $rrdcached_cmd), 'SYS', SEVERITY_LEVEL_INFORMATIONAL);
 	$rrdcached = proc_open($rrdcached_cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 
 	$stdout = stream_get_contents($pipes[1]);
@@ -742,10 +759,21 @@ function rrdp_msr__block_write() {
 						$msr_sub_folder = './msr/' . $ip;
 
 						if (!is_dir($msr_sub_folder)) {
-							mkdir($msr_sub_folder);
+							mkdir($msr_sub_folder, 0700);
 						}
-						$fp = fopen($msr_sub_folder . '/' . $timeframe, 'a');
-						fwrite($fp, $buffer);
+
+						$msr_file = $msr_sub_folder . '/' . $timeframe;
+						$msr_new  = !file_exists($msr_file);
+						$fp       = fopen($msr_file, 'a');
+
+						if ($fp !== false) {
+							if ($msr_new) {
+								@chmod($msr_file, 0600);
+							}
+
+							fwrite($fp, $buffer);
+							fclose($fp);
+						}
 					}
 					unset($rrdp_msr_buffer[$timeframe]);
 				}
@@ -782,7 +810,7 @@ function rrdp_system__check() {
 	if ($first_run || $rrdp_config['last_system_check'] < ($current_time - 30)) {
 		// Status - Filesystem RRA
 		if (is_dir($rrdp_config['path_rra'])) {
-			$rra_disk_status = shell_exec('df --block-size=1048576 ' . $rrdp_config['path_rra'] . " | sed 1d | awk '{printf \"size:\" $2 \" used:\" $3 \" avail:\" $4}'");
+			$rra_disk_status = rrdp_disk_status($rrdp_config['path_rra']);
 			$disk_states     = explode(' ', $rra_disk_status);
 
 			if (is_array($disk_states) && __sizeof($disk_states) > 0) {
@@ -812,7 +840,7 @@ function rrdp_system__check() {
 		}
 
 		// Status - Filesystem MSR
-		$msr_disk_status = shell_exec("df --block-size=1048576 ./msr | sed 1d | awk '{printf \"size:\" $2 \" used:\" $3 \" avail:\" $4}'");
+		$msr_disk_status = rrdp_disk_status('./msr');
 		$disk_states     = explode(' ', $msr_disk_status);
 
 		if (is_array($disk_states) && __sizeof($disk_states) > 0) {
@@ -900,7 +928,7 @@ function rrdp_system__encryption_init() {
 function rrdp_system__replicator($input) {
 	global $rrdp_client, $rrd_config;
 
-	$status = @unserialize($input);
+	$status = @unserialize($input, ['allowed_classes' => false]);
 
 	if ($status !== false && $status['type']) {
 		switch($status['type']) {
@@ -938,7 +966,7 @@ function rrdp_system__replicator($input) {
 function rrdp_system__client(&$input) {
 	global $rrdp_msr_buffer;
 
-	$status = @unserialize($input);
+	$status = @unserialize($input, ['allowed_classes' => false]);
 
 	if ($status !== false && $status['type']) {
 		if ($status['type'] == 'debug') {
@@ -1280,7 +1308,14 @@ function rrdp_system__logging($location, $msg, $category, $severity) {
 		}
 
 		if (__count($rrdp_admin_clients) > 0 && $rrdp_config['logging_severity_console'] > 0) {
+			$msg = rrdp_escape_control_chars($msg);
+
 			foreach ($rrdp_admin_clients as $key => $rrdp_admin_client) {
+				// live log output can contain client and configuration details, so only privileged sessions receive it
+				if (empty($rrdp_admin_client['privileged'])) {
+					continue;
+				}
+
 				// if ( $rrdp_admin_clients[$key]['logging_severity_console'] && $severity <= $rrdp_admin_clients[$key]['logging_severity_console'] ) {
 				//	if ($rrdp_admin_clients[$key]['logging_category_console'] == 'all' || stripos($rrdp_admin_clients[$key]['logging_category_console'], $category) !== false) {
 				// write debug message to socket and return default prompt for proviledge mode
@@ -1561,19 +1596,18 @@ function rrdp_cmd__reset($socket) {
  */
 function rrdp_cmd__enable($socket, $args) {
 	global $rrdp_admin_clients, $rrdp_config;
-	$arg = array_shift($args);
+	$arg                = array_shift($args);
+	$socket_resource_id = rrdp_system__get_resource_id($socket);
 
-	// If we have a password, assume we are already invalid
-	$invalid = isset($rrdp_config['enable_password']);
+	// fail closed when no enable password has been configured
+	$invalid = true;
 
-	if ($invalid && !is_null($arg)) {
-		// If we are invalid and have an argument passed then we
-		// are still invalid if the passwords do not match
-		$invalid = !password_verify($arg,$rrdp_config['enable_password']);
+	if (!empty($rrdp_config['enable_password']) && !is_null($arg)) {
+		$invalid = !password_verify($arg, $rrdp_config['enable_password']);
 	}
 
 	if (!$invalid) {
-		$socket_resource_id = rrdp_system__get_resource_id($socket);
+		$rrdp_admin_clients[$socket_resource_id]['enable_failures'] = 0;
 
 		// only a local connected user is allowed to switch to enhanced mode
 		if (in_array($rrdp_admin_clients[$socket_resource_id]['ip'], ['127.0.0.1', 'localhost', '::1', '::ffff:127.0.0.1'], true)) {
@@ -1583,7 +1617,16 @@ function rrdp_cmd__enable($socket, $args) {
 			rrdp_system__socket_write($socket, '% Privileged mode is restricted to localhost only' . NL);
 		}
 	} else {
+		$failures = ($rrdp_admin_clients[$socket_resource_id]['enable_failures'] ?? 0) + 1;
+		$rrdp_admin_clients[$socket_resource_id]['enable_failures'] = $failures;
+
+		rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Admin session #' . $socket_resource_id . ' failed to enter privileged mode', 'SYS', SEVERITY_LEVEL_WARNING);
 		rrdp_system__socket_write($socket, '% Invalid privileged mode password passed' . NL);
+
+		if ($failures >= RRDP_MAX_ENABLE_FAILURES) {
+			rrdp_system__socket_write($socket, '% Too many failed attempts' . NL);
+			rrdp_cmd__quit($socket, []);
+		}
 	}
 }
 
@@ -1785,12 +1828,23 @@ function rrdp_cmd__list($socket, $args = false, $root = false) {
  * @return void
  */
 function rrdp_cmd__show($socket, $args) {
-	global $rrdp_admin_clients, $rrdp_config, $rrdp_status, $rrdp_clients, $rrdp_process_types;
+	global $rrdp_admin_clients, $rrdp_config, $rrdp_status, $rrdp_clients, $rrdp_process_types, $rrdp_help_messages;
 
 	$arg = array_shift($args);
 
 	if (!is_null($arg)) {
 		$output = false;
+
+		// only allow the subcommands listed for the session's privilege level
+		$socket_resource_id = rrdp_system__get_resource_id($socket);
+		$privileged         = !empty($rrdp_admin_clients[$socket_resource_id]['privileged']);
+		$allowed            = $rrdp_help_messages['?'][$privileged ? 1 : 0]['show']['?'] ?? [];
+
+		if (!isset($allowed[$arg])) {
+			rrdp_system__socket_write($socket, '% Unrecognized argument' . NL);
+
+			return;
+		}
 
 		switch ($arg) {
 			case 'threads':
@@ -1822,7 +1876,7 @@ function rrdp_cmd__show($socket, $args) {
 				$output = NL . sprintf(' %-35s %s ' . NL . NL, 'Name', 'Value');
 
 				foreach ($rrdp_config as $variable => $value) {
-					if ($variable == 'encryption') {
+					if ($variable == 'encryption' || $variable == 'enable_password') {
 						continue;
 					}
 					$output .= sprintf(' %-35s %s ' . NL, str_replace('rrdproxyAppl', '', $variable), is_array($value) ? implode(', ', $value) : (($value === false || $value === null) ? 'disabled' : $value));
@@ -2164,7 +2218,7 @@ function rrdp_cmd__set_cluster($socket, $args) {
 					$rrdp_config['remote_proxies'][$args[0]] = ['port' => $args[1], 'fingerprint' => $args[2]];
 
 					// update local list of servers
-					file_put_contents('./include/proxies', '<?php $rrdp_remote_proxies = ' . var_export($rrdp_config['remote_proxies'], true) . ';');
+					rrdp_write_secure_file('./include/proxies', '<?php $rrdp_remote_proxies = ' . var_export($rrdp_config['remote_proxies'], true) . ';');
 
 					// create a new subfolder for this peer (if not already existing) to support data replication
 					if (!is_dir('./msr/' . $args[0])) {
@@ -2192,7 +2246,7 @@ function rrdp_cmd__set_cluster($socket, $args) {
 					if (isset($rrdp_config['remote_proxies'][$args[0]])) {
 						unset($rrdp_config['remote_proxies'][$args[0]]);
 						// update local list of clients
-						file_put_contents('./include/proxies', '<?php $rrdp_remote_proxies = ' . var_export($rrdp_config['remote_proxies'], true) . ';');
+						rrdp_write_secure_file('./include/proxies', '<?php $rrdp_remote_proxies = ' . var_export($rrdp_config['remote_proxies'], true) . ';');
 
 						// inform replication processes
 						$key = $rrdp_clients[$rrdp_repl_master_pid]['ipc'];

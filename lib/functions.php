@@ -486,7 +486,7 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 		'create'      => [false],
 		'update'      => [true],
 		'updatev'     => [true],
-		'dump'        => [true],
+		'dump'        => [true, false],
 		'restore'     => [true, false],
 		'last'        => [true],
 		'lastupdate'  => [true],
@@ -498,6 +498,14 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 		'graph'       => [false],
 		'graphv'      => [false],
 		'flushcached' => [true],
+	];
+
+	// file types each command may write, keyed by operand position
+	static $graph_outputs   = ['png', 'svg', 'eps', 'pdf', 'json', 'jsontime', 'csv', 'tsv', 'ssv', 'xml', 'xmlenum'];
+	static $output_operands = [
+		'create'  => [0 => ['rrd']],
+		'restore' => [1 => ['rrd']],
+		'dump'    => [1 => ['xml']],
 	];
 
 	$tokens = rrdp_command_arguments($cmd_options);
@@ -514,6 +522,15 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 			return false;
 		}
 
+		// the proxy chooses the RRDcached connection; clients may not point RRDtool at another daemon.
+		// Short flags can be bundled (-sd host), so check every letter of a short-option token.
+		$daemon_flag = $cmd === 'tune' ? 'D' : 'd';
+
+		if (preg_match('/^--daemon(?:=|$)/', $token) === 1
+			|| (preg_match('/^-([A-Za-z]+)/', $token, $short_flags) === 1 && str_contains($short_flags[1], $daemon_flag))) {
+			return false;
+		}
+
 		if ($index === 0 && $token === '-' && in_array($cmd, ['graph', 'graphv'], true)) {
 			$operand_index++;
 
@@ -521,6 +538,10 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 		}
 
 		if (preg_match('/^((?:DEF|SDEF):[^=]+=)([^:]+)(:.*)$/i', $token, $matches) === 1) {
+			if (preg_match('/:daemon=/i', $matches[3]) === 1) {
+				return false;
+			}
+
 			$resolved = rrdp_resolve_rra_path($matches[2]);
 
 			if ($resolved === false) {
@@ -537,6 +558,14 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 		}
 
 		if ($operand_index < count($must_exist_list)) {
+			$allowed_types = in_array($cmd, ['graph', 'graphv'], true) && $operand_index === 0
+				? $graph_outputs
+				: ($output_operands[$cmd][$operand_index] ?? null);
+
+			if ($allowed_types !== null && !in_array(strtolower(pathinfo($token, PATHINFO_EXTENSION)), $allowed_types, true)) {
+				return false;
+			}
+
 			$resolved = rrdp_resolve_rra_path($token, $must_exist_list[$operand_index]);
 
 			if ($resolved === false) {
@@ -791,6 +820,39 @@ function rrdp_socket_write_all($socket, $output) {
 }
 
 /**
+ * Reports filesystem usage for $path in MiB, formatted as "size:N used:N avail:N".
+ *
+ * @param string $path
+ *
+ * @return string
+ */
+function rrdp_disk_status($path) {
+	$total = @disk_total_space($path);
+	$free  = @disk_free_space($path);
+
+	if ($total === false || $free === false) {
+		return 'size:0 used:0 avail:0';
+	}
+
+	$size  = intdiv((int) $total, 1048576);
+	$avail = intdiv((int) $free, 1048576);
+
+	return 'size:' . $size . ' used:' . ($size - $avail) . ' avail:' . $avail;
+}
+
+/**
+ * Replaces control characters (including CR, LF and ESC) with \xHH escapes so
+ * client-supplied text cannot split IPC frames or inject terminal sequences.
+ *
+ * @param string $msg
+ *
+ * @return string
+ */
+function rrdp_escape_control_chars($msg) {
+	return preg_replace_callback('/[\x00-\x1f\x7f]/', static fn ($m) => sprintf('\\x%02x', ord($m[0])), (string) $msg);
+}
+
+/**
  * Forwards a log message to the parent process over the IPC socket if it meets
  * the configured severity/category thresholds for its logging location.
  *
@@ -807,7 +869,7 @@ function __logging($location, $msg, $category, $severity) {
 	if (($location === LOGGING_LOCATION_BUFFERED && $rrdp_config['logging_severity_buffered'] && $severity <= $rrdp_config['logging_severity_buffered'])
 		|| ($location === LOGGING_LOCATION_SNMP && $rrdp_config['logging_severity_snmp'] && $severity <= $rrdp_config['logging_severity_snmp'])
 		|| ($rrdp_config['logging_severity_console'] && $severity <= $rrdp_config['logging_severity_console'] && ($rrdp_config['logging_category_console'] == 'all' || stripos($rrdp_config['logging_category_console'], $category) !== false))) {
-		@socket_write($ipc_socket_parent, serialize(['type' => 'debug', 'status' => 'debugging', 'debug' => ['msg' => '#' . $ipc_global_resource_id . ' [' . $c_pid . '] ' . $msg, 'category' => $category, 'severity' => $severity, 'location' => $location ] ]) . "\r\n");
+		@socket_write($ipc_socket_parent, serialize(['type' => 'debug', 'status' => 'debugging', 'debug' => ['msg' => '#' . $ipc_global_resource_id . ' [' . $c_pid . '] ' . rrdp_escape_control_chars($msg), 'category' => $category, 'severity' => $severity, 'location' => $location ] ]) . "\r\n");
 		usleep(10000);
 	}
 }

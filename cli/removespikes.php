@@ -233,20 +233,16 @@ if ($using_cacti) {
 	if ($config['cacti_server_os'] == 'win32') {
 		$tempdir  = getenv('TEMP');
 		$xmlfile  = tempnam($tempdir, 'rrdproxy-dump-');
-		$bakfile  = $tempdir . '/' . str_replace('.rrd', '', basename($rrdfile)) . '.backup.' . $seed . '.rrd';
 	} else {
 		$tempdir = '/tmp';
 		$xmlfile = tempnam($tempdir, 'rrdproxy-dump-');
-		$bakfile = '/tmp/' . str_replace('.rrd', '', basename($rrdfile)) . '.backup.' . $seed . '.rrd';
 	}
 } elseif (substr_count(PHP_OS, 'WIN')) {
 	$tempdir  = getenv('TEMP');
 	$xmlfile  = tempnam($tempdir, 'rrdproxy-dump-');
-	$bakfile  = $tempdir . '/' . str_replace('.rrd', '', basename($rrdfile)) . '.backup.' . $seed . '.rrd';
 } else {
 	$tempdir = '/tmp';
 	$xmlfile = tempnam($tempdir, 'rrdproxy-dump-');
-	$bakfile = '/tmp/' . str_replace('.rrd', '', basename($rrdfile)) . '.backup.' . $seed . '.rrd';
 }
 
 if ($xmlfile === false) {
@@ -290,7 +286,10 @@ if (file_exists($xmlfile)) {
 
 // backup the rrdfile if requested
 if ($backup && !$dryrun) {
-	if (copy($rrdfile, $bakfile)) {
+	// tempnam() creates a new 0600 file, so the backup name cannot be predicted or pre-created by another user
+	$bakfile = tempnam($tempdir, str_replace('.rrd', '', basename($rrdfile)) . '.backup.');
+
+	if ($bakfile !== false && copy($rrdfile, $bakfile)) {
 		print ($html ? "<tr><td colspan='20' class='spikekill_note'>" : '') . "NOTE: RRDfile '$rrdfile' backed up to '$bakfile'" . ($html ? "</td></tr>\n" : "\n");
 	} else {
 		print ($html ? "<tr><td colspan='20' class='spikekill_note'>" : '') . "FATAL: RRDfile Backup of '$rrdfile' to '$bakfile' FAILED!" . ($html ? "</td></tr>\n" : "\n");
@@ -569,6 +568,19 @@ function backupRRDFile($rrdfile) {
 		}
 	} else {
 		$backupdir = $tempdir;
+	}
+
+	if ($backupdir === $tempdir) {
+		// a shared temp directory needs an unpredictable, exclusively created name
+		$target = tempnam($backupdir, basename($rrdfile) . '.');
+
+		if ($target === false) {
+			return false;
+		}
+
+		print ($html ? "<tr><td colspan='20' class='spikekill_note'>" : '') . "NOTE: Backing Up '$rrdfile' to '" . $target . "'" . ($html ? "</td></tr>\n" : "\n");
+
+		return copy($rrdfile, $target);
 	}
 
 	if (file_exists($backupdir . '/' . basename($rrdfile))) {

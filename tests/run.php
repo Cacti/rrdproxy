@@ -81,6 +81,20 @@ check(rrdp_command_has_unsafe_path('graph graph.png DEF:x=../outside.rrd:value:A
 check(rrdp_command_has_unsafe_path('update /tmp/outside.rrd'), 'Absolute RRDtool paths must be rejected');
 check(rrdp_command_has_unsafe_path('graph graph.png --font TITLE:12:/tmp/font.ttf'), 'Embedded absolute RRDtool paths must be rejected');
 
+check(rrdp_resolve_command_paths('update', 'sample.rrd --daemon=example.net:42217 N:1') === false, 'Clients must not redirect RRDtool to another RRDcached daemon');
+check(rrdp_resolve_command_paths('update', 'sample.rrd -d example.net:42217 N:1') === false, 'The short daemon option must be rejected');
+check(rrdp_resolve_command_paths('update', 'sample.rrd -sd example.net:42217 N:1') === false, 'A daemon option bundled with other short flags must be rejected');
+check(rrdp_resolve_command_paths('graph', '- -gd example.net:42217 HRULE:1#ff0000') === false, 'A bundled graph daemon option must be rejected');
+check(rrdp_resolve_command_paths('tune', 'sample.rrd -D example.net:42217') === false, 'The tune daemon option (-D) must be rejected');
+check(rrdp_resolve_command_paths('graph', '- DEF:x=sample.rrd:temp:AVERAGE:daemon=example.net LINE1:x#ff0000') === false, 'A DEF daemon override must be rejected');
+check(rrdp_resolve_command_paths('tune', 'sample.rrd -d temp:GAUGE') !== false, 'tune keeps -d for the data source type');
+check(rrdp_resolve_command_paths('graph', 'evil.php HRULE:1#ff0000') === false, 'Graph output must use an image or data file extension');
+check(is_string(rrdp_resolve_command_paths('graph', 'out.png HRULE:1#ff0000')), 'Graph output to a PNG beneath the RRA root is allowed');
+check(rrdp_resolve_command_paths('create', 'evil.php DS:v:GAUGE:120:U:U RRA:AVERAGE:0.5:1:10') === false, 'create must only write .rrd files');
+check(rrdp_resolve_command_paths('dump', 'sample.rrd evil.php') === false, 'dump must only write .xml files');
+check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd sample.xml')), 'dump to an XML file beneath the RRA root is allowed');
+check(rrdp_escape_control_chars("a\r\nb\e[31m") === 'a\x0d\x0ab\x1b[31m', 'Log text must not carry raw control characters');
+
 $options = rrdp_parse_removespikes_options('-R=sample.rrd --method=stddev --dryrun');
 check(is_array($options) && str_starts_with($options[0], '-R=' . $canonical_rra_root), 'Valid removespikes options should be normalized');
 check(rrdp_parse_removespikes_options('-R=sample.rrd ;id') === false, 'Shell metacharacter arguments must be rejected');

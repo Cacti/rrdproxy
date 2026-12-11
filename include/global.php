@@ -25,7 +25,7 @@
 define('COPYRIGHT_YEARS', 'Copyright (C) 2004-' . date('Y') . ' The Cacti Group');
 define('COPYRIGHT_YEARS_SHORT', '(c) 2004-' . date('Y') . ' - The Cacti Group');
 
-define('RRDP_VERSION', '1.2.17');
+define('RRDP_VERSION', '1.2.32');
 define('RRDP_VERSION_FULL', 'RRDtool Proxy Server v' . RRDP_VERSION . ', ' . COPYRIGHT_YEARS . "\r\n");
 define('RRDP_PHP_VERSION_REQUIRED', 80200);
 
@@ -35,6 +35,8 @@ define('RRD_ERROR', 'ERROR:');
 define('RRDP_MAX_KEY_SIZE', 16384);
 define('RRDP_MAX_REQUEST_SIZE', 1048576);
 define('RRDP_MAX_DECOMPRESSED_REQUEST_SIZE', 8388608);
+define('RRDP_MAX_CLIENT_TIMEOUT', 3600);
+define('RRDP_MAX_ENABLE_FAILURES', 3);
 
 define('SEVERITY_LEVEL_NONE', 0);
 define('SEVERITY_LEVEL_EMERGENCY', 1);
