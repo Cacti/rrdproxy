@@ -225,7 +225,8 @@ function interact($socket_client) {
 										__logging(LOGGING_LOCATION_BUFFERED, 'REQUEST: ' . $cmd . ' ' . $cmd_options , 'IPC', SEVERITY_LEVEL_DEBUG);
 
 										if (in_array($cmd, $rrdtool_cmds, true) === true) {
-											if (rrdp_command_has_unsafe_path($cmd_options)) {
+											// path checks run per token in rrdp_resolve_command_paths(), which knows display text from paths
+											if (rrdp_command_has_unsafe_framing($cmd_options)) {
 												rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' Unsafe path or command framing', $client_public_key) . $end_of_sequence);
 												rrdp_system__count('queries_rrdtool_invalid');
 
