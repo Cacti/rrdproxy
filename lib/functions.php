@@ -538,16 +538,18 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 			continue;
 		}
 
+		// the proxy chooses the RRDcached connection; clients may not point RRDtool at another daemon.
+		// Checked on every token, because "--" may itself be an option value (--title --), and older
+		// getopt-based RRDtool builds accept abbreviated long options (--da=host). Short flags can be
+		// bundled (-sd host), so every letter of a short-option token is checked.
+		$daemon_flag = $cmd === 'tune' ? 'D' : 'd';
+
+		if ((preg_match('/^--([A-Za-z-]+)(?:=|$)/', $token, $long_option) === 1 && str_starts_with('daemon', $long_option[1]))
+			|| (preg_match('/^-([A-Za-z]+)/', $token, $short_flags) === 1 && str_contains($short_flags[1], $daemon_flag))) {
+			return false;
+		}
+
 		if (!$options_ended) {
-			// the proxy chooses the RRDcached connection; clients may not point RRDtool at another daemon.
-			// Short flags can be bundled (-sd host), so check every letter of a short-option token.
-			$daemon_flag = $cmd === 'tune' ? 'D' : 'd';
-
-			if (preg_match('/^--daemon(?:=|$)/', $token) === 1
-				|| (preg_match('/^-([A-Za-z]+)/', $token, $short_flags) === 1 && str_contains($short_flags[1], $daemon_flag))) {
-				return false;
-			}
-
 			// RRDtool treats every token after "--" as an operand
 			if ($token === '--') {
 				$options_ended = true;

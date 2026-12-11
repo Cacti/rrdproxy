@@ -87,6 +87,9 @@ check(rrdp_resolve_command_paths('update', 'sample.rrd -d example.net:42217 N:1'
 check(rrdp_resolve_command_paths('update', 'sample.rrd -sd example.net:42217 N:1') === false, 'A daemon option bundled with other short flags must be rejected');
 check(rrdp_resolve_command_paths('graph', '- -gd example.net:42217 HRULE:1#ff0000') === false, 'A bundled graph daemon option must be rejected');
 check(rrdp_resolve_command_paths('tune', 'sample.rrd -D example.net:42217') === false, 'The tune daemon option (-D) must be rejected');
+check(rrdp_resolve_command_paths('last', 'sample.rrd --da=127.0.0.1:42217') === false, 'An abbreviated daemon option must be rejected');
+check(rrdp_resolve_command_paths('graph', '- --title -- --daemon example.net:42217 HRULE:1#ff0000') === false, 'A daemon option after a "--" option value must be rejected');
+check(is_string(rrdp_resolve_command_paths('tune', 'sample.rrd --data-source-type temp:GAUGE')), "tune's --data-source-type is not a daemon option");
 check(rrdp_resolve_command_paths('graph', '- DEF:x=sample.rrd:temp:AVERAGE:daemon=example.net LINE1:x#ff0000') === false, 'A DEF daemon override must be rejected');
 check(rrdp_resolve_command_paths('tune', 'sample.rrd -d temp:GAUGE') !== false, 'tune keeps -d for the data source type');
 check(rrdp_resolve_command_paths('graph', 'evil.php HRULE:1#ff0000') === false, 'Graph output must use an image or data file extension');
