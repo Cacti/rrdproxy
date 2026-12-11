@@ -31,3 +31,17 @@ updates:
     commit-message:
       prefix: deps
       include: scope
+  - package-ecosystem: docker
+    directory: /tests
+    target-branch: develop
+    schedule:
+      interval: weekly
+      day: friday
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    labels:
+      - dependencies
+    commit-message:
+      prefix: ci
+      include: scope

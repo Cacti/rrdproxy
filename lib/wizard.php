@@ -454,13 +454,13 @@ function wizard() {
 		wizard_handle_settings($rrdp_archive_config_inputs, $active_config, $attribute_count, 'Archive');
 	} else {
 		$active_config['path_rra_archive'] = '';
-		file_put_contents('./include/config.tmp', '<?php $rrdp_config_tmp = ' . var_export($active_config, true) . ';');
+		rrdp_write_secure_file('./include/config.tmp', '<?php $rrdp_config_tmp = ' . var_export($active_config, true) . ';');
 	}
 
 	$filter_options = ['options' => ['regexp' => '/[\s]*/']];
 	wizard_handle_input(ANSI_BOLD . 'Press ENTER to save new system configuration ...' . ANSI_RESET, FILTER_VALIDATE_REGEXP, $filter_options, false, true);
 	$microtime_start = microtime(true);	// reset system start time
-	rrd_system__system_boolean_message('   save: New system configuration', file_put_contents('./include/config', '<?php $rrdp_config = ' . var_export($active_config, true) . ';'), true);
+	rrd_system__system_boolean_message('   save: New system configuration', rrdp_write_secure_file('./include/config', '<?php $rrdp_config = ' . var_export($active_config, true) . ';'), true);
 	rrd_system__system_boolean_message(' delete: Temporary session data', unlink('./include/config.tmp'), true);
 
 	$filter_options = ['options' => ['regexp' => '/[\s]*/']];
@@ -526,13 +526,13 @@ function wizard() {
 		wizard_handle_settings($rrdp_rrdcached_config_inputs, $active_config, $attribute_count, 'RRDcached');
 	} else {
 		$active_config['path_rrdcached'] = '';
-		file_put_contents('./include/config.tmp', '<?php $rrdp_config_tmp = ' . var_export($active_config, true) . ';');
+		rrdp_write_secure_file('./include/config.tmp', '<?php $rrdp_config_tmp = ' . var_export($active_config, true) . ';');
 	}
 
 	$filter_options = ['options' => ['regexp' => '/[\s]*/']];
 	wizard_handle_input(ANSI_BOLD . 'Press ENTER to save new system configuration ...' . ANSI_RESET, FILTER_VALIDATE_REGEXP, $filter_options, false, true);
 	$microtime_start = microtime(true);	// reset system start time
-	rrd_system__system_boolean_message('   save: New system configuration', file_put_contents('./include/config', '<?php $rrdp_config = ' . var_export($active_config, true) . ';'), true);
+	rrd_system__system_boolean_message('   save: New system configuration', rrdp_write_secure_file('./include/config', '<?php $rrdp_config = ' . var_export($active_config, true) . ';'), true);
 	rrd_system__system_boolean_message(' delete: Temporary session data', unlink('./include/config.tmp'), true);
 
 	$filter_options = ['options' => ['regexp' => '/[\s]*/']];
@@ -608,7 +608,7 @@ function wizard() {
 
 		if ($input == 'N') {
 			$microtime_start = microtime(true);	// reset system start time
-			rrd_system__system_boolean_message(' save: New client configuration', file_put_contents('./include/clients', '<?php $rrdp_remote_clients = ' . var_export($rrdp_remote_clients, true) . ';'), true);
+			rrd_system__system_boolean_message(' save: New client configuration', rrdp_write_secure_file('./include/clients', '<?php $rrdp_remote_clients = ' . var_export($rrdp_remote_clients, true) . ';'), true);
 
 			if (!__sizeof($rrdp_remote_clients) > 0) {
 				$msg = ANSI_BOLD . ANSI_YELLOW_FG . '**Warning: You haven\'t defined any trusted client connection yet. External systems will not be able to connect to the proxy.' . ANSI_RESET;
@@ -686,7 +686,7 @@ function wizard() {
 
 		if ($input == 'N') {
 			$microtime_start = microtime(true);	// reset system start time
-			rrd_system__system_boolean_message(' save: New proxy configuration', file_put_contents('./include/proxies', '<?php $rrdp_remote_proxies = ' . var_export($rrdp_remote_proxies, true) . ';'), true);
+			rrd_system__system_boolean_message(' save: New proxy configuration', rrdp_write_secure_file('./include/proxies', '<?php $rrdp_remote_proxies = ' . var_export($rrdp_remote_proxies, true) . ';'), true);
 			wizard_handle_output('', true);
 
 			break;
@@ -878,16 +878,28 @@ function wizard_handle_output($msg, $new_line = false, $new_line_after = false, 
  * @param bool         $new_line_after
  * @param bool         $clear_commandline_screen
  * @param bool         $require_value
+ * @param bool         $hide_input
  *
  * @return mixed
  */
-function wizard_handle_input($msg, $filter = FILTER_DEFAULT, $filter_options = false, $filter_help_msg = false, $new_line = false, $new_line_after = false, $clear_commandline_screen = false, $require_value = false) {
+function wizard_handle_input($msg, $filter = FILTER_DEFAULT, $filter_options = false, $filter_help_msg = false, $new_line = false, $new_line_after = false, $clear_commandline_screen = false, $require_value = false, $hide_input = false) {
 	$filtered_value = false;
+	$hide_echo      = $hide_input && function_exists('posix_isatty') && posix_isatty(STDIN);
 
 	while ($filtered_value === false) {
 		wizard_handle_output($msg . ' ', $new_line, $new_line_after, $clear_commandline_screen);
 
-		$input          = trim(fgets(STDIN));
+		if ($hide_echo) {
+			exec('stty -echo');
+		}
+
+		$input = trim((string) fgets(STDIN));
+
+		if ($hide_echo) {
+			exec('stty echo');
+			wizard_handle_output(PHP_EOL);
+		}
+
 		$filtered_value = filter_var($input, $filter, $filter_options);
 
 		if ($require_value && empty($filtered_value)) {
@@ -990,7 +1002,7 @@ function wizard_handle_settings($inputs, &$active_config, &$attribute_count, $ti
 
 			$attr_prompt = wizard_get_prompt($attribute_count);
 			$attr_suffix = !empty($inputs[$attribute]['hide_value']) ? ':' : PHP_EOL . PHP_EOL . $attr_prompt['padding'] . sprintf('[' . ANSI_BOLD . ANSI_YELLOW_FG . '%s' . ANSI_RESET . ']: ', $value);
-			$input       = wizard_handle_input($attr_prompt['ansi'] . wordwrap($inputs[$attribute]['msg'], 75, PHP_EOL . $attr_prompt['padding']) . $attr_suffix, $inputs[$attribute]['filter'], $filter_options, (isset($inputs[$attribute]['help']) ? $inputs[$attribute]['help'] : false), true, false, false, !empty($inputs[$attribute]['required']));
+			$input       = wizard_handle_input($attr_prompt['ansi'] . wordwrap($inputs[$attribute]['msg'], 75, PHP_EOL . $attr_prompt['padding']) . $attr_suffix, $inputs[$attribute]['filter'], $filter_options, (isset($inputs[$attribute]['help']) ? $inputs[$attribute]['help'] : false), true, false, false, !empty($inputs[$attribute]['required']), !empty($inputs[$attribute]['hide_value']));
 
 			if ($attribute == 'enable_password' && !empty($input)) {
 				$input = password_hash($input, PASSWORD_DEFAULT);
@@ -1006,7 +1018,7 @@ function wizard_handle_settings($inputs, &$active_config, &$attribute_count, $ti
 				unset($inputs['address_' . (($active_config[$attribute] == 4) ? 6 : 4)]);
 			}
 
-			file_put_contents('./include/config.tmp', '<?php $rrdp_config_tmp = ' . var_export($active_config, true) . ';');
+			rrdp_write_secure_file('./include/config.tmp', '<?php $rrdp_config_tmp = ' . var_export($active_config, true) . ';');
 		}
 	}
 }

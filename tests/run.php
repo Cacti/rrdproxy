@@ -54,6 +54,7 @@ $outside   = $test_root . '/outside';
 mkdir($rra_root, 0700, true);
 mkdir($outside, 0700, true);
 file_put_contents($rra_root . '/sample.rrd', 'rrd');
+file_put_contents($rra_root . '/sample.xml', '<rrd/>');
 file_put_contents($outside . '/outside.rrd', 'outside');
 $symlink_created = @symlink($outside, $rra_root . '/escape');
 
@@ -80,6 +81,43 @@ check(rrdp_command_has_unsafe_path('update ../outside.rrd'), 'RRDtool traversal 
 check(rrdp_command_has_unsafe_path('graph graph.png DEF:x=../outside.rrd:value:AVERAGE'), 'RRDtool option traversal must be rejected');
 check(rrdp_command_has_unsafe_path('update /tmp/outside.rrd'), 'Absolute RRDtool paths must be rejected');
 check(rrdp_command_has_unsafe_path('graph graph.png --font TITLE:12:/tmp/font.ttf'), 'Embedded absolute RRDtool paths must be rejected');
+
+check(rrdp_resolve_command_paths('update', 'sample.rrd --daemon=example.net:42217 N:1') === false, 'Clients must not redirect RRDtool to another RRDcached daemon');
+check(rrdp_resolve_command_paths('update', 'sample.rrd -d example.net:42217 N:1') === false, 'The short daemon option must be rejected');
+check(rrdp_resolve_command_paths('update', 'sample.rrd -sd example.net:42217 N:1') === false, 'A daemon option bundled with other short flags must be rejected');
+check(rrdp_resolve_command_paths('graph', '- -gd example.net:42217 HRULE:1#ff0000') === false, 'A bundled graph daemon option must be rejected');
+check(rrdp_resolve_command_paths('tune', 'sample.rrd -D example.net:42217') === false, 'The tune daemon option (-D) must be rejected');
+check(rrdp_resolve_command_paths('last', 'sample.rrd --da=127.0.0.1:42217') === false, 'An abbreviated daemon option must be rejected');
+check(rrdp_resolve_command_paths('graph', '- --title -- --daemon example.net:42217 HRULE:1#ff0000') === false, 'A daemon option after a "--" option value must be rejected');
+check(is_string(rrdp_resolve_command_paths('tune', 'sample.rrd --data-source-type temp:GAUGE')), "tune's --data-source-type is not a daemon option");
+check(rrdp_resolve_command_paths('graph', '- DEF:x=sample.rrd:temp:AVERAGE:daemon=example.net LINE1:x#ff0000') === false, 'A DEF daemon override must be rejected');
+check(rrdp_resolve_command_paths('tune', 'sample.rrd -d temp:GAUGE') !== false, 'tune keeps -d for the data source type');
+check(rrdp_resolve_command_paths('graph', 'evil.php HRULE:1#ff0000') === false, 'Graph output must use an image or data file extension');
+check(is_string(rrdp_resolve_command_paths('graph', 'out.png HRULE:1#ff0000')), 'Graph output to a PNG beneath the RRA root is allowed');
+check(rrdp_resolve_command_paths('create', 'evil.php DS:v:GAUGE:120:U:U RRA:AVERAGE:0.5:1:10') === false, 'create must only write .rrd files');
+check(rrdp_resolve_command_paths('dump', 'sample.rrd evil.php') === false, 'dump must only write .xml files');
+check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd sample.xml')), 'dump to an XML file beneath the RRA root is allowed');
+check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd --header none')), 'A separate dump header value is not an output file');
+check(is_string(rrdp_resolve_command_paths('dump', '-h none sample.rrd')), 'A short dump header value before the RRD is not an operand');
+check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd -nh none')), 'A bundled dump header value is not an output file');
+check(rrdp_resolve_command_paths('dump', 'sample.rrd --hea decoy.xml evil.php') === false, 'An abbreviated dump header option must be rejected');
+check(rrdp_resolve_command_paths('restore', '-f sample.xml --range restored.rrd') === false, 'An abbreviated restore option must be rejected');
+check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd --header=dtd sample.xml')), 'An exact dump header option with an attached value is allowed');
+check(rrdp_resolve_command_paths('dump', 'sample.rrd CDEF:evil.php') === false, 'A graph-style token must not bypass the dump output check');
+check(rrdp_resolve_command_paths('dump', 'sample.rrd -- -evil.php') === false, 'Operands after -- must be validated');
+check(rrdp_resolve_command_paths('graph', 'CDEF:evil.php HRULE:1#ff0000') === false, 'The first graph operand is the output file whatever its shape');
+check(is_string(rrdp_resolve_command_paths('graph', '- DEF:x=sample.rrd:temp:AVERAGE CDEF:y=x,2,* LINE1:y#ff0000')), 'Graph data definitions after the output operand are allowed');
+check(rrdp_resolve_command_paths('graph', '--title decoy.png evil.php HRULE:1#ff0000') === false, 'A valued option must not shift the graph output operand');
+check(rrdp_resolve_command_paths('graphv', '--title decoy.png evil.php HRULE:1#ff0000') === false, 'A valued option must not shift the graphv output operand');
+check(rrdp_resolve_command_paths('create', '--template sample.rrd evil.php DS:v:GAUGE:120:U:U RRA:AVERAGE:0.5:1:10') === false, 'A valued option must not shift the create output operand');
+check(is_string(rrdp_resolve_command_paths('restore', '-f sample.xml restored.rrd')), "Cacti's restore -f request is allowed");
+
+file_put_contents($rra_root . '/target.php', '<?php');
+
+if (@symlink($rra_root . '/target.php', $rra_root . '/alias.xml')) {
+	check(rrdp_resolve_command_paths('dump', 'sample.rrd alias.xml') === false, 'A symlink must not alias a disallowed output file type');
+}
+check(rrdp_escape_control_chars("a\r\nb\e[31m") === 'a\x0d\x0ab\x1b[31m', 'Log text must not carry raw control characters');
 
 $options = rrdp_parse_removespikes_options('-R=sample.rrd --method=stddev --dryrun');
 check(is_array($options) && str_starts_with($options[0], '-R=' . $canonical_rra_root), 'Valid removespikes options should be normalized');

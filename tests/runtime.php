@@ -109,6 +109,7 @@ $config         = [
 	'path_rra'                  => $rra_root, 'path_rrdtool' => 'rrdtool', 'path_rrdcached' => '', 'max_admin_cnn' => 2, 'remote_cnn_timeout' => 10,
 	'logging_severity_buffered' => 0, 'logging_severity_snmp' => 0, 'logging_severity_console' => 0,
 	'logging_severity_terminal' => 0, 'logging_category_terminal' => 'all', 'logging_category_console' => 'all',
+	'enable_password'           => password_hash('Fixture123', PASSWORD_DEFAULT),
 ];
 file_put_contents($daemon . '/include/config', '<?php $rrdp_config = ' . var_export($config, true) . ';');
 $peers = '<?php $rrdp_remote_proxies = ["127.0.0.2" => ["port" => 40302]];';
@@ -141,7 +142,13 @@ try {
 	stream_set_timeout($admin, 5);
 	$prompt = ANSI_RESET . ' ';
 	stream_get_line($admin, 65536, 'fixture>' . $prompt);
-	fwrite($admin, "enable\r\n");
+	fwrite($admin, "show variables\r\n");
+	$reply = (string) stream_get_line($admin, 65536, 'fixture>' . $prompt);
+	check(str_contains($reply, 'Unrecognized argument') && !str_contains($reply, 'enable_password'), 'An unprivileged session must not read the running configuration');
+	fwrite($admin, "enable wrong\r\n");
+	$reply = (string) stream_get_line($admin, 65536, 'fixture>' . $prompt);
+	check(str_contains($reply, 'Invalid privileged mode password'), 'A wrong enable password must be refused');
+	fwrite($admin, "enable Fixture123\r\n");
 	stream_get_line($admin, 65536, 'fixture#' . $prompt);
 	fwrite($admin, "set cluster update 127.0.0.2\r\n");
 	$reply = stream_get_line($admin, 65536, $prompt);
@@ -195,6 +202,12 @@ try {
 		$graph = $request('graph - HRULE:1#ff0000');
 		check(str_starts_with($graph, "\x89PNG") && str_contains($graph, "IEND\xaeB\x60\x82\nOK u:"), 'Preserve PNG bytes and put the protocol status on its own line');
 	}
+
+	$flood = stream_socket_client('tcp://' . $client_address);
+	stream_set_timeout($flood, 5);
+	fwrite($flood, str_repeat('A', RRDP_MAX_KEY_SIZE + 4096));
+	check(str_contains((string) stream_get_contents($flood), 'Request too large'), 'An oversized frame must be refused before its delimiter arrives');
+	fclose($flood);
 
 	posix_kill($pid, SIGTERM);
 	$notice = stream_get_contents($admin);

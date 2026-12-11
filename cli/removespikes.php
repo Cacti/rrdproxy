@@ -233,20 +233,16 @@ if ($using_cacti) {
 	if ($config['cacti_server_os'] == 'win32') {
 		$tempdir  = getenv('TEMP');
 		$xmlfile  = tempnam($tempdir, 'rrdproxy-dump-');
-		$bakfile  = $tempdir . '/' . str_replace('.rrd', '', basename($rrdfile)) . '.backup.' . $seed . '.rrd';
 	} else {
 		$tempdir = '/tmp';
 		$xmlfile = tempnam($tempdir, 'rrdproxy-dump-');
-		$bakfile = '/tmp/' . str_replace('.rrd', '', basename($rrdfile)) . '.backup.' . $seed . '.rrd';
 	}
 } elseif (substr_count(PHP_OS, 'WIN')) {
 	$tempdir  = getenv('TEMP');
 	$xmlfile  = tempnam($tempdir, 'rrdproxy-dump-');
-	$bakfile  = $tempdir . '/' . str_replace('.rrd', '', basename($rrdfile)) . '.backup.' . $seed . '.rrd';
 } else {
 	$tempdir = '/tmp';
 	$xmlfile = tempnam($tempdir, 'rrdproxy-dump-');
-	$bakfile = '/tmp/' . str_replace('.rrd', '', basename($rrdfile)) . '.backup.' . $seed . '.rrd';
 }
 
 if ($xmlfile === false) {
@@ -290,7 +286,10 @@ if (file_exists($xmlfile)) {
 
 // backup the rrdfile if requested
 if ($backup && !$dryrun) {
-	if (copy($rrdfile, $bakfile)) {
+	// tempnam() creates a new 0600 file, so the backup name cannot be predicted or pre-created by another user
+	$bakfile = tempnam($tempdir, str_replace('.rrd', '', basename($rrdfile)) . '.backup.');
+
+	if ($bakfile !== false && copy($rrdfile, $bakfile)) {
 		print ($html ? "<tr><td colspan='20' class='spikekill_note'>" : '') . "NOTE: RRDfile '$rrdfile' backed up to '$bakfile'" . ($html ? "</td></tr>\n" : "\n");
 	} else {
 		print ($html ? "<tr><td colspan='20' class='spikekill_note'>" : '') . "FATAL: RRDfile Backup of '$rrdfile' to '$bakfile' FAILED!" . ($html ? "</td></tr>\n" : "\n");
@@ -571,6 +570,34 @@ function backupRRDFile($rrdfile) {
 		$backupdir = $tempdir;
 	}
 
+	$canonical_backupdir = realpath($backupdir);
+
+	// a missing backup directory must fail instead of backing up somewhere unexpected
+	if ($canonical_backupdir === false || !is_dir($canonical_backupdir)) {
+		return false;
+	}
+
+	// a shared directory (the temp dir under any alias, or any world-writable directory) needs an
+	// unpredictable, exclusively created name
+	if ($canonical_backupdir === realpath($tempdir) || (fileperms($canonical_backupdir) & 0002)) {
+		$target = tempnam($canonical_backupdir, basename($rrdfile) . '.');
+
+		if ($target === false) {
+			return false;
+		}
+
+		// tempnam() silently falls back to the system temp directory; only accept a file in the backup directory
+		if (dirname((string) realpath($target)) !== $canonical_backupdir) {
+			@unlink($target);
+
+			return false;
+		}
+
+		print ($html ? "<tr><td colspan='20' class='spikekill_note'>" : '') . "NOTE: Backing Up '$rrdfile' to '" . $target . "'" . ($html ? "</td></tr>\n" : "\n");
+
+		return copy($rrdfile, $target);
+	}
+
 	if (file_exists($backupdir . '/' . basename($rrdfile))) {
 		$newfile = basename($rrdfile) . '.' . $seed;
 	} else {
@@ -579,7 +606,12 @@ function backupRRDFile($rrdfile) {
 
 	print ($html ? "<tr><td colspan='20' class='spikekill_note'>" : '') . "NOTE: Backing Up '$rrdfile' to '" . $backupdir . '/' . $newfile . "'" . ($html ? "</td></tr>\n" : "\n");
 
-	return copy($rrdfile, $backupdir . '/' . $newfile);
+	// keep backups owner-only in a configured directory as well
+	$old_umask = umask(0077);
+	$copied    = copy($rrdfile, $backupdir . '/' . $newfile);
+	umask($old_umask);
+
+	return $copied;
 }
 
 /**

@@ -1,6 +1,7 @@
 ARG PHP_VERSION=8.2
-FROM composer:2 AS composer
-FROM php:${PHP_VERSION}-cli
+ARG PHP_IMAGE=php:${PHP_VERSION}-cli
+FROM composer:2@sha256:faffbcaa22e8687143d4d26d474105f78a9ab13cd2835e3292b52d2768d75e50 AS composer
+FROM ${PHP_IMAGE}
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgmp-dev libldap-dev procps rrdtool unzip \
