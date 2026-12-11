@@ -54,6 +54,7 @@ $outside   = $test_root . '/outside';
 mkdir($rra_root, 0700, true);
 mkdir($outside, 0700, true);
 file_put_contents($rra_root . '/sample.rrd', 'rrd');
+file_put_contents($rra_root . '/sample.xml', '<rrd/>');
 file_put_contents($outside . '/outside.rrd', 'outside');
 $symlink_created = @symlink($outside, $rra_root . '/escape');
 
@@ -100,6 +101,10 @@ check(rrdp_resolve_command_paths('dump', 'sample.rrd CDEF:evil.php') === false, 
 check(rrdp_resolve_command_paths('dump', 'sample.rrd -- -evil.php') === false, 'Operands after -- must be validated');
 check(rrdp_resolve_command_paths('graph', 'CDEF:evil.php HRULE:1#ff0000') === false, 'The first graph operand is the output file whatever its shape');
 check(is_string(rrdp_resolve_command_paths('graph', '- DEF:x=sample.rrd:temp:AVERAGE CDEF:y=x,2,* LINE1:y#ff0000')), 'Graph data definitions after the output operand are allowed');
+check(rrdp_resolve_command_paths('graph', '--title decoy.png evil.php HRULE:1#ff0000') === false, 'A valued option must not shift the graph output operand');
+check(rrdp_resolve_command_paths('graphv', '--title decoy.png evil.php HRULE:1#ff0000') === false, 'A valued option must not shift the graphv output operand');
+check(rrdp_resolve_command_paths('create', '--template sample.rrd evil.php DS:v:GAUGE:120:U:U RRA:AVERAGE:0.5:1:10') === false, 'A valued option must not shift the create output operand');
+check(is_string(rrdp_resolve_command_paths('restore', '-f sample.xml restored.rrd')), "Cacti's restore -f request is allowed");
 
 file_put_contents($rra_root . '/target.php', '<?php');
 
