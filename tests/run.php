@@ -100,6 +100,9 @@ check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd sample.xml')), 'd
 check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd --header none')), 'A separate dump header value is not an output file');
 check(is_string(rrdp_resolve_command_paths('dump', '-h none sample.rrd')), 'A short dump header value before the RRD is not an operand');
 check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd -nh none')), 'A bundled dump header value is not an output file');
+check(rrdp_resolve_command_paths('dump', 'sample.rrd --hea decoy.xml evil.php') === false, 'An abbreviated dump header option must be rejected');
+check(rrdp_resolve_command_paths('restore', '-f sample.xml --range restored.rrd') === false, 'An abbreviated restore option must be rejected');
+check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd --header=dtd sample.xml')), 'An exact dump header option with an attached value is allowed');
 check(rrdp_resolve_command_paths('dump', 'sample.rrd CDEF:evil.php') === false, 'A graph-style token must not bypass the dump output check');
 check(rrdp_resolve_command_paths('dump', 'sample.rrd -- -evil.php') === false, 'Operands after -- must be validated');
 check(rrdp_resolve_command_paths('graph', 'CDEF:evil.php HRULE:1#ff0000') === false, 'The first graph operand is the output file whatever its shape');

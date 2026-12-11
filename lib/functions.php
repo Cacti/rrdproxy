@@ -508,10 +508,12 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 		'dump'    => [1 => ['xml']],
 	];
 
-	// value-less flags accepted before the first file operand (the dump header value is consumed separately)
-	static $leading_flags = [
+	// dump and restore write an operand after the first one, so any option that could consume a value
+	// (including getopt abbreviations such as --hea) would shift it; only these exact flags are accepted.
+	// The dump header value is consumed separately when it is a separate token.
+	static $command_flags = [
 		'restore' => '/^(?:-[fr]+|--force-overwrite|--range-check)$/',
-		'dump'    => '/^(?:-n+|--no-header|--header=\S+|-n*h\S+)$/',
+		'dump'    => '/^(?:-n+|-n*h\S*|--no-header|--header(?:=\S+)?)$/',
 	];
 
 	$tokens = rrdp_command_arguments($cmd_options);
@@ -563,6 +565,10 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 
 				continue;
 			}
+
+			if (isset($command_flags[$cmd]) && str_starts_with($token, '-') && $token !== '-' && preg_match($command_flags[$cmd], $token) !== 1) {
+				return false;
+			}
 		}
 
 		// graph and graphv write their first operand; "-" means stdout
@@ -575,7 +581,7 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 		// options before the first file operand could consume a value and shift which token RRDtool
 		// treats as the file (graph --title decoy.png evil.php), so only value-less flags are accepted there
 		if (!$options_ended && $operand_index === 0 && count($must_exist_list) > 0 && str_starts_with($token, '-')) {
-			if (!isset($leading_flags[$cmd]) || preg_match($leading_flags[$cmd], $token) !== 1) {
+			if (!isset($command_flags[$cmd]) || preg_match($command_flags[$cmd], $token) !== 1) {
 				return false;
 			}
 
