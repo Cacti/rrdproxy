@@ -95,6 +95,11 @@ check(rrdp_resolve_command_paths('dump', 'sample.rrd evil.php') === false, 'dump
 check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd sample.xml')), 'dump to an XML file beneath the RRA root is allowed');
 check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd --header none')), 'A separate dump header value is not an output file');
 check(is_string(rrdp_resolve_command_paths('dump', '-h none sample.rrd')), 'A short dump header value before the RRD is not an operand');
+check(is_string(rrdp_resolve_command_paths('dump', 'sample.rrd -nh none')), 'A bundled dump header value is not an output file');
+check(rrdp_resolve_command_paths('dump', 'sample.rrd CDEF:evil.php') === false, 'A graph-style token must not bypass the dump output check');
+check(rrdp_resolve_command_paths('dump', 'sample.rrd -- -evil.php') === false, 'Operands after -- must be validated');
+check(rrdp_resolve_command_paths('graph', 'CDEF:evil.php HRULE:1#ff0000') === false, 'The first graph operand is the output file whatever its shape');
+check(is_string(rrdp_resolve_command_paths('graph', '- DEF:x=sample.rrd:temp:AVERAGE CDEF:y=x,2,* LINE1:y#ff0000')), 'Graph data definitions after the output operand are allowed');
 
 file_put_contents($rra_root . '/target.php', '<?php');
 

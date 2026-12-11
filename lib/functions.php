@@ -517,6 +517,8 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 	$must_exist_list = $leading_file_operands[$cmd] ?? [];
 	$operand_index    = 0;
 	$skip_value       = false;
+	$options_ended    = false;
+	$graph_command    = in_array($cmd, ['graph', 'graphv', 'xport'], true);
 
 	foreach ($tokens as $index => $token) {
 		if (rrdp_command_has_unsafe_path($token)) {
@@ -530,44 +532,62 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 			continue;
 		}
 
-		// the proxy chooses the RRDcached connection; clients may not point RRDtool at another daemon.
-		// Short flags can be bundled (-sd host), so check every letter of a short-option token.
-		$daemon_flag = $cmd === 'tune' ? 'D' : 'd';
+		if (!$options_ended) {
+			// the proxy chooses the RRDcached connection; clients may not point RRDtool at another daemon.
+			// Short flags can be bundled (-sd host), so check every letter of a short-option token.
+			$daemon_flag = $cmd === 'tune' ? 'D' : 'd';
 
-		if (preg_match('/^--daemon(?:=|$)/', $token) === 1
-			|| (preg_match('/^-([A-Za-z]+)/', $token, $short_flags) === 1 && str_contains($short_flags[1], $daemon_flag))) {
-			return false;
+			if (preg_match('/^--daemon(?:=|$)/', $token) === 1
+				|| (preg_match('/^-([A-Za-z]+)/', $token, $short_flags) === 1 && str_contains($short_flags[1], $daemon_flag))) {
+				return false;
+			}
+
+			// RRDtool treats every token after "--" as an operand
+			if ($token === '--') {
+				$options_ended = true;
+
+				continue;
+			}
+
+			// dump's header option takes a value, alone or at the end of a flag bundle (-nh none)
+			if ($cmd === 'dump' && ($token === '--header' || preg_match('/^-n*h$/', $token) === 1)) {
+				$skip_value = true;
+
+				continue;
+			}
 		}
 
-		if ($cmd === 'dump' && in_array($token, ['--header', '-h'], true)) {
-			$skip_value = true;
-
-			continue;
-		}
-
-		if ($index === 0 && $token === '-' && in_array($cmd, ['graph', 'graphv'], true)) {
+		// graph and graphv write their first operand; "-" means stdout
+		if ($operand_index === 0 && $token === '-' && in_array($cmd, ['graph', 'graphv'], true)) {
 			$operand_index++;
 
 			continue;
 		}
 
-		if (preg_match('/^((?:DEF|SDEF):[^=]+=)([^:]+)(:.*)$/i', $token, $matches) === 1) {
-			if (preg_match('/:daemon=/i', $matches[3]) === 1) {
-				return false;
+		// data definitions follow the output operand (xport has none), even after "--"
+		if ($graph_command && ($cmd === 'xport' || $operand_index > 0)) {
+			if (preg_match('/^((?:DEF|SDEF):[^=]+=)([^:]+)(:.*)$/i', $token, $matches) === 1) {
+				if (preg_match('/:daemon=/i', $matches[3]) === 1) {
+					return false;
+				}
+
+				$resolved = rrdp_resolve_rra_path($matches[2]);
+
+				if ($resolved === false) {
+					return false;
+				}
+
+				$tokens[$index] = $matches[1] . $resolved . $matches[3];
+
+				continue;
 			}
 
-			$resolved = rrdp_resolve_rra_path($matches[2]);
-
-			if ($resolved === false) {
-				return false;
+			if (preg_match('/^(?:CDEF|VDEF):/i', $token) === 1) {
+				continue;
 			}
-
-			$tokens[$index] = $matches[1] . $resolved . $matches[3];
-
-			continue;
 		}
 
-		if (str_starts_with($token, '-') || preg_match('/^(?:CDEF|VDEF):/i', $token) === 1) {
+		if (!$options_ended && str_starts_with($token, '-')) {
 			continue;
 		}
 
