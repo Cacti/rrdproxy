@@ -570,8 +570,11 @@ function backupRRDFile($rrdfile) {
 		$backupdir = $tempdir;
 	}
 
-	if ($backupdir === $tempdir) {
-		// a shared temp directory needs an unpredictable, exclusively created name
+	$canonical_backupdir = realpath($backupdir);
+
+	// a shared directory (the temp dir under any alias, or any world-writable directory) needs an
+	// unpredictable, exclusively created name
+	if ($canonical_backupdir === false || $canonical_backupdir === realpath($tempdir) || (fileperms($canonical_backupdir) & 0002)) {
 		$target = tempnam($backupdir, basename($rrdfile) . '.');
 
 		if ($target === false) {
@@ -591,7 +594,12 @@ function backupRRDFile($rrdfile) {
 
 	print ($html ? "<tr><td colspan='20' class='spikekill_note'>" : '') . "NOTE: Backing Up '$rrdfile' to '" . $backupdir . '/' . $newfile . "'" . ($html ? "</td></tr>\n" : "\n");
 
-	return copy($rrdfile, $backupdir . '/' . $newfile);
+	// keep backups owner-only in a configured directory as well
+	$old_umask = umask(0077);
+	$copied    = copy($rrdfile, $backupdir . '/' . $newfile);
+	umask($old_umask);
+
+	return $copied;
 }
 
 /**

@@ -739,7 +739,7 @@ while ($__server_listening) {
  * @return void
  */
 function rrdp_msr__block_write() {
-	global $rrdp_config, $rrdp_msr_buffer;
+	global $rrdp_config, $rrdp_msr_buffer, $rrdp_msr_flushed;
 
 	$current_time      = time();
 	$current_timeframe = $current_time + $current_time % 10;
@@ -748,40 +748,69 @@ function rrdp_msr__block_write() {
 		if (__sizeof($rrdp_msr_buffer) > 0) {
 			foreach ($rrdp_msr_buffer as $timeframe => $msr_commands) {
 				if ($timeframe < $current_timeframe) {
-					$buffer = '';
-
-					foreach ($msr_commands as $id => $cmd) {
-						$buffer .= $id . "\t" . $cmd . NL;
-					}
-					// $buffer = gzencode($buffer,1);
+					$complete = true;
 
 					foreach ($rrdp_config['remote_proxies'] as $ip => $fingerprint) {
+						// write only the commands this peer has not received yet, so a retry does not duplicate data
+						$pending = array_diff_key($msr_commands, $rrdp_msr_flushed[$timeframe][$ip] ?? []);
+
+						if (!$pending) {
+							continue;
+						}
+
+						$buffer = '';
+
+						foreach ($pending as $id => $cmd) {
+							$buffer .= $id . "\t" . $cmd . NL;
+						}
+
 						$msr_sub_folder = './msr/' . $ip;
 
 						if (!is_dir($msr_sub_folder)) {
-							mkdir($msr_sub_folder, 0700);
+							@mkdir($msr_sub_folder, 0700, true);
 						}
 
 						$msr_file = $msr_sub_folder . '/' . $timeframe;
 
 						// create owner-only from the start, and tighten files that already exist
 						$old_umask = umask(0077);
-						$fp        = fopen($msr_file, 'a');
+						$fp        = @fopen($msr_file, 'a');
 						umask($old_umask);
+
+						$written = false;
 
 						if ($fp !== false) {
 							@chmod($msr_file, 0600);
-							fwrite($fp, $buffer);
+							$stat        = fstat($fp);
+							$size_before = $stat === false ? false : $stat['size'];
+							$written     = fwrite($fp, $buffer) === strlen($buffer) && fflush($fp);
+
+							// roll a partial append back so the next attempt writes the block exactly once
+							if (!$written && $size_before !== false) {
+								ftruncate($fp, $size_before);
+							}
+
 							fclose($fp);
 						}
+
+						if ($written) {
+							$rrdp_msr_flushed[$timeframe][$ip] = ($rrdp_msr_flushed[$timeframe][$ip] ?? []) + array_fill_keys(array_keys($pending), true);
+						} else {
+							$complete = false;
+							rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'MSR: unable to write replication block ' . $timeframe . ' for peer ' . $ip . ', will retry', 'MSR', SEVERITY_LEVEL_ERROR);
+						}
 					}
-					unset($rrdp_msr_buffer[$timeframe]);
+
+					if ($complete) {
+						unset($rrdp_msr_buffer[$timeframe], $rrdp_msr_flushed[$timeframe]);
+					}
 				}
 			}
 		}
 	} else {
 		// clear msr buffer
-		$rrdp_msr_buffer = [];
+		$rrdp_msr_buffer  = [];
+		$rrdp_msr_flushed = [];
 	}
 
 	return;
