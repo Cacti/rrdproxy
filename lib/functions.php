@@ -538,37 +538,20 @@ function rrdp_resolve_command_paths($cmd, $cmd_options) {
 	$skip_value       = false;
 	$options_ended    = false;
 	$graph_command    = in_array($cmd, ['graph', 'graphv', 'xport'], true);
-	$expect_text      = false;
 
 	// display text in graph commands (titles, labels, legends, comments) may name a path such as a
-	// mount point; RRDtool only prints it, so it is exempt from the path check below
-	static $graph_text_options  = ['--title', '-t', '--vertical-label', '-v', '--watermark', '-W', '--right-axis-label'];
+	// mount point; RRDtool only prints it, so it is exempt from the path check below. Text is
+	// recognised by the shape of its own token, never by a preceding option: RRDtool may consume
+	// that option as another option's value. A token of these shapes is not a valid file argument
+	// (font spec, DEF or output file), however RRDtool consumes it.
 	static $graph_text_attached = '/^--(?:title|vertical-label|watermark|right-axis-label)=/';
 	static $graph_text_elements = '/^(?:COMMENT|GPRINT|PRINT|LINE[0-9.]*|AREA|STACK|TICK|HRULE|VRULE|TEXTALIGN|XPORT):/';
 
 	foreach ($tokens as $index => $token) {
-		// a value consumed by a text option (--title <text>) is only display text: RRDtool does not
-		// parse it as an option or operand, so neither does the proxy
-		if ($expect_text) {
-			$expect_text = false;
-
-			if (rrdp_command_has_unsafe_framing($token)) {
-				return false;
-			}
-
-			continue;
-		}
-
-		$text_token = false;
-
 		// the output file of graph and graphv is never display text
-		if ($graph_command && ($cmd === 'xport' || $operand_index > 0)) {
-			if (preg_match($graph_text_attached, $token) === 1 || preg_match($graph_text_elements, $token) === 1) {
-				$text_token = true;
-			} elseif ($cmd !== 'xport' && in_array($token, $graph_text_options, true)) {
-				$expect_text = true;
-			}
-		}
+		$text_token = $graph_command
+			&& ($cmd === 'xport' || $operand_index > 0)
+			&& (preg_match($graph_text_attached, $token) === 1 || preg_match($graph_text_elements, $token) === 1);
 
 		if ($text_token ? rrdp_command_has_unsafe_framing($token) : rrdp_command_has_unsafe_path($token)) {
 			return false;

@@ -2,7 +2,7 @@
 
 --- 1.2.33 ---
 
-* issue: Accept graph titles, labels, legends and comments that name a path, such as a disk-space graph for /var, while still confining output files, DEF data sources and option file paths to the RRA root
+* issue: Accept graph titles, labels, watermarks, legends and comments that name a path, such as a disk-space graph for /var, while still confining output files, DEF data sources and option file paths to the RRA root; text options are recognised in their attached --option=value form
 
 --- 1.2.32 ---
 
