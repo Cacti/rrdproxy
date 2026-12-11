@@ -91,6 +91,8 @@ check(rrdp_resolve_command_paths('graph', '- --font TITLE:12:/tmp/font.ttf HRULE
 check(rrdp_resolve_command_paths('graph', "'/tmp/Used on /var.png' HRULE:1#ff0000") === false, 'The graph output file is never treated as text');
 check(rrdp_resolve_command_paths('create', 'new.rrd --template /etc/outside.rrd DS:v:GAUGE:120:U:U RRA:AVERAGE:0.5:1:10') === false, 'A create template path is still confined');
 check(rrdp_resolve_command_paths('graph', '- --title --title --font=TITLE:12:/tmp/font.ttf HRULE:1#ff0000') === false, 'A title value must not re-arm the text exemption for the next option');
+check(rrdp_resolve_command_paths('graph', '- --title -t --font=TITLE:12:/tmp/font.ttf HRULE:1#ff0000') === false, 'A short title option used as a title value must not re-arm the text exemption');
+check(rrdp_resolve_command_paths('graphv', '- --title -t --font=TITLE:12:/tmp/font.ttf HRULE:1#ff0000') === false, 'graphv must not re-arm the text exemption from a title value');
 check(is_string(rrdp_resolve_command_paths('graph', "- --title 'DEF:a=/var/sample.rrd:temp:AVERAGE' HRULE:1#ff0000")), 'A literal title that looks like a DEF is display text');
 check(is_string(rrdp_resolve_command_paths('graph', "- --title '-disk /var' HRULE:1#ff0000")), 'A literal title that starts with a dash is display text');
 
