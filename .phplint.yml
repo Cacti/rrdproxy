@@ -4,3 +4,7 @@ extensions:
   - php
 exclude:
   - vendor
+# phplint 9.8.4 needs the adapter as a list; "never" disables the cache
+# without the deprecated --no-cache flag, which fails on this version.
+cache-adapter:
+  - never
