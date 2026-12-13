@@ -1,5 +1,9 @@
 ## ChangeLog
 
+## [Unreleased]
+
+* issue: Keep client workers responsive to parent messages and negotiated timeouts, and reply to directory removal requests.
+
 --- 1.2.32 ---
 
 * security: Confine RRDtool and filesystem operations to the configured RRA root and reject path traversal, absolute paths and embedded command framing
