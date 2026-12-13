@@ -184,6 +184,13 @@ try {
 
 		return $output;
 	};
+	check($request('mkdir empty') === RRD_OK, 'Create a directory through the client');
+	check($request('mkdir empty/child') === RRD_OK, 'Create a nested directory');
+	check($request('rmdir empty') === RRD_ERROR, 'Refuse a nonempty directory');
+	check($request('rmdir empty/child') === RRD_OK, 'Remove the nested directory');
+	check($request('rmdir empty') === RRD_OK && !is_dir($rra_root . '/empty'), 'Remove an empty directory');
+	check($request('rmdir empty') === RRD_ERROR, 'A missing directory must return an error');
+	check($request(gzencode('version')) === RRDP_VERSION_FULL . "\r\n" . RRD_OK, 'The next compressed request must still receive its own reply');
 	check($request("file_exists $operand") === RRD_OK, 'A Cacti-quoted existing file must be found');
 	check($request("filemtime $operand") === "0\r\n" . RRD_OK, 'Timestamp zero must be preserved');
 	check($request("filemtime 'missing.rrd'") === RRD_ERROR, 'A missing timestamp must return an error');
@@ -209,6 +216,17 @@ try {
 	fwrite($flood, str_repeat('A', RRDP_MAX_KEY_SIZE + 4096));
 	check(str_contains((string) stream_get_contents($flood), 'Request too large'), 'An oversized frame must be refused before its delimiter arrives');
 	fclose($flood);
+
+	$idle = stream_socket_client('tcp://' . $client_address);
+	stream_set_timeout($idle, 5);
+	fwrite($idle, $private->getPublicKey() . $end);
+	check(stream_get_line($idle, 16384, $end) === $proxy_key, 'Authenticate the idle client');
+	fwrite($idle, encrypt('setcnn timeout 1', $proxy_key) . $end);
+	check(str_contains(decrypt(stream_get_line($idle, 16384, $end)), 'Timeout 1s'), 'Set a shorter idle timeout');
+	fwrite($idle, 'partial');
+	$timeout = stream_get_line($idle, 16384, $end);
+	check($timeout !== false && decrypt($timeout) === RRD_ERROR . 'Timeout', 'A partial request must respect the negotiated timeout');
+	fclose($idle);
 
 	posix_kill($pid, SIGTERM);
 	$notice = stream_get_contents($admin);

@@ -71,7 +71,8 @@ function interact($socket_client) {
 	$real_client_resource_id = rrdp_system__get_resource_id($socket_client);
 	$ipc_parent_resource_id  = rrdp_system__get_resource_id($ipc_socket_parent);
 
-	$input = '';
+	$input     = '';
+	$ipc_input = '';
 
 	while (1) {
 		// setup clients listening to socket for reading
@@ -99,7 +100,8 @@ function interact($socket_client) {
 				if ($socket_resource_id == $real_client_resource_id) {
 					// RRDtool client is talking to us
 
-					while (1) {
+					// Read once per readiness event so a partial request cannot block parent IPC.
+					do {
 						$recv = @socket_read($read_socket, 100000, PHP_BINARY_READ);
 
 						if ($recv === false) {
@@ -437,6 +439,17 @@ function interact($socket_client) {
 													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . (($rrdp_exec_status === true) ? RRD_OK : RRD_ERROR), 'IPC', SEVERITY_LEVEL_DEBUG);
 
 													break;
+												case 'rmdir':
+													$path = __sizeof($options) === 1 ? rrdp_resolve_rra_path($options[0]) : false;
+
+													$root = realpath($rrdp_config['path_rra']);
+
+													// Remove the named directory, never the target of a final symlink.
+													$rrdp_exec_status = $path !== false && $root !== false && $path !== $root && is_dir($path)
+														&& @rmdir($root . '/' . rtrim(str_replace('\\', '/', $options[0]), '/'));
+													rrdp_system__socket_write($socket_client, encrypt($rrdp_exec_status ? RRD_OK : RRD_ERROR, $client_public_key) . $end_of_sequence);
+
+													break;
 												case 'archive':
 													$source_file  = __sizeof($options) === 1 ? rrdp_resolve_rra_path($options[0]) : false;
 													$archive_base = $rrdp_config['path_rra_archive'] ? realpath($rrdp_config['path_rra_archive']) : false;
@@ -543,52 +556,41 @@ function interact($socket_client) {
 								}
 							}
 						}
-					}
+					} while (false);
 				} elseif ($socket_resource_id == $ipc_parent_resource_id) {
-					// RRDtool proxy is talking to us
+					$recv = @socket_read($ipc_socket_parent, 8192, PHP_BINARY_READ);
 
-					while (1) {
-						$recv = @socket_read($ipc_socket_parent, 8192, PHP_BINARY_READ);
+					if ($recv === false || $recv === '') {
+						break 2;
+					}
 
-						if ($recv === false) {
-							// timeout
-							break;
+					rrdp_system__count('bytes_received', rrdp_system__calc_bytes($recv));
+					$ipc_input .= $recv;
+
+					while (($end = strpos($ipc_input, "\n")) !== false) {
+						$frame     = substr($ipc_input, 0, $end);
+						$ipc_input = substr($ipc_input, $end + 1);
+						$status    = @unserialize(trim($frame), ['allowed_classes' => false]);
+
+						if (!is_array($status) || !isset($status['type'])) {
+							continue;
 						}
 
-						if ($recv == '') {
-							// socket session dropped by proxy
-							break;
-						} else {
-							$input .= $recv;
+						switch ($status['type']) {
+							case 'shutdown':
+								rrdp_system__socket_write($socket_client, (($client_authenticated) ? encrypt(RRD_ERROR . 'Shutting down ...', $client_public_key) : RRD_ERROR . 'Shutting down ...') . $end_of_sequence);
+								socket_close($ipc_socket_parent);
+								exit;
+							case 'status':
+								socket_write($ipc_socket_parent, "running\r\n");
 
-							if (substr($input, -1) == "\n") {
-								rrdp_system__count('bytes_received', rrdp_system__calc_bytes($input));
-
-								$status = unserialize(trim($input), ['allowed_classes' => false]);
-
-								if ($status !== false && $status['type']) {
-									switch($status['type']) {
-										case 'shutdown':
-											rrdp_system__socket_write($socket_client, (($client_authenticated) ? encrypt(RRD_ERROR . 'Shutting down ...', $client_public_key) : RRD_ERROR . 'Shutting down ...') . $end_of_sequence);
-											socket_close($ipc_socket_parent);
-											exit;
-										case 'status':
-											socket_write($ipc_socket_parent, "running\r\n");
-
-											break 4;
-										default:
-											break 3;
-									}
-								}
-							} else {
-								continue;
-							}
+								break;
 						}
 					}
 				}
 			}
 		} else {
-			rrdp_system__socket_write($socket_client, 'Timeout' . $end_of_sequence);
+			rrdp_system__socket_write($socket_client, ($client_authenticated ? encrypt(RRD_ERROR . 'Timeout', $client_public_key) : 'Timeout') . $end_of_sequence);
 			$rrdp_status['status'] = 'CLOSEDOWN_BY_TIMEOUT';
 
 			break;
