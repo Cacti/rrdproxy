@@ -64,7 +64,7 @@ function interact() {
 	$rrdp_replicator_state = 'running';
 
 	// start listening for cluster peers
-	$rrdp_server = @socket_create((($rrdp_config['ipv6']) ? AF_INET : AF_INET), SOCK_STREAM, SOL_TCP);
+	$rrdp_server = @socket_create((($rrdp_config['ipv6']) ? AF_INET6 : AF_INET), SOCK_STREAM, SOL_TCP);
 
 	if (!$rrdp_server) {
 		rrd_system__system_die(PHP_EOL . 'Unable to create socket. Error: ' . socket_strerror(socket_last_error()) . PHP_EOL);
@@ -301,7 +301,7 @@ function interact() {
 										$input  = array_pop($chunks);
 
 										foreach ($chunks as $chunk) {
-											$output .= decrypt(trim($chunk), $rrdp_encryption);
+											$output .= decrypt(trim($chunk));
 
 											if (strpos($output, "\x1f\x8b") === 0) {
 												$output = gzdecode($output);
@@ -495,7 +495,7 @@ function __remote_read($read_socket) {
 				$input  = array_pop($chunks);
 
 				foreach ($chunks as $chunk) {
-					$packet = decrypt(trim($chunk), $rrdp_encryption);
+					$packet = decrypt(trim($chunk));
 
 					if (strpos($packet, "\x1f\x8b") === 0) {
 						$packet = gzdecode($packet);
@@ -514,8 +514,6 @@ function __remote_read($read_socket) {
 						$rrdp_remoteproxies[$index]['last_seen'] = time();
 
 						return [ $cmd, $status, $payload];
-
-						break 2;	// superfluous
 					}
 
 					if (!$first_packet) {
