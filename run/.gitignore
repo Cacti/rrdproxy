@@ -2,3 +2,5 @@
 *
 # Except this file
 !.gitignore
+# Journal directory keeps its own placeholder
+!/journal/
