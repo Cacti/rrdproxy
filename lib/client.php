@@ -27,6 +27,8 @@ use Cacti\RrdProxy\Transport\ClientFrameBuffer;
 use Cacti\RrdProxy\Transport\FrameLimitExceededException;
 use Cacti\RrdProxy\Command\CommandCategory;
 use Cacti\RrdProxy\Command\CommandParser;
+use Cacti\RrdProxy\Rrd\RrdExecutionStatus;
+use Cacti\RrdProxy\Rrd\RrdExecutor;
 
 /**
  * Handles a single client connection for its entire lifetime: performs the RSA
@@ -58,8 +60,6 @@ function interact($socket_client) {
 
 	$encryption           = true;
 	$rrdp_status_backup   = $rrdp_status;
-	$rrdtool_process      = false;
-	$rrdtool_pipes        = [];
 	$client_authenticated = false;
 	$client_public_key    = '';
 	$end_of_packet        = "_EOP_\r\n";
@@ -81,6 +81,34 @@ function interact($socket_client) {
 	$command_parser = new CommandParser(
 		array_values($rrdtool_cmds),
 		array_values($rrdtool_custom_cmds),
+	);
+
+	$rrd_executor = new RrdExecutor(
+		$rrdp_config,
+		static fn (string $options): bool => rrdp_command_has_unsafe_framing($options),
+		static fn (string $command, string $options): string|false => rrdp_resolve_command_paths($command, $options),
+		static fn (array $config): array|false => rrdtool_pipe_init($config),
+		static function (string $commandLine, array $pipes, bool $autoCompression) use ($socket_client, $client_public_key, $end_of_sequence): ?bool {
+			$result = rrdtool_pipe_execute(
+				$commandLine,
+				$pipes,
+				$socket_client,
+				$client_public_key,
+				$autoCompression,
+				false,
+				$end_of_sequence,
+			);
+
+			return match ($result) {
+				true    => true,
+				null    => null,
+				default => false,
+			};
+		},
+		static function (mixed $process): void {
+			proc_terminate($process);
+			rrdtool_pipe_close($process);
+		},
 	);
 
 	while (1) {
@@ -143,6 +171,7 @@ function interact($socket_client) {
 
 							if ($transactions !== []) {
 								rrdp_system__count('bytes_received', rrdp_system__calc_bytes($recv));
+
 								foreach ($transactions as $transaction) {
 									if (strlen($transaction) > $max_input_size) {
 										rrdp_system__socket_write($socket_client, (($client_authenticated) ? encrypt(RRD_ERROR . ' Request too large', $client_public_key) : RRD_ERROR . ' Request too large') . $end_of_sequence);
@@ -218,85 +247,65 @@ function interact($socket_client) {
 										__logging(LOGGING_LOCATION_BUFFERED, 'REQUEST: ' . $cmd . ' ' . $cmd_options , 'IPC', SEVERITY_LEVEL_DEBUG);
 
 										if ($parsed_cmd->category === CommandCategory::Rrdtool) {
-											// path checks run per token in rrdp_resolve_command_paths(), which knows display text from paths
-											if (rrdp_command_has_unsafe_framing($cmd_options)) {
-												rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' Unsafe path or command framing', $client_public_key) . $end_of_sequence);
-												rrdp_system__count('queries_rrdtool_invalid');
+											$exec_result = $rrd_executor->execute($cmd, $cmd_options);
+
+											if ($exec_result->status === RrdExecutionStatus::PipeUnavailable) {
+												rrdp_system__count('queries_rrdtool_total');
+												rrdp_system__count('rrd_pipe_broken');
+												rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . $exec_result->errorMessage, $client_public_key) . $end_of_sequence);
 
 												continue;
 											}
 
-											$resolved_cmd_options = rrdp_resolve_command_paths($cmd, $cmd_options);
-
-											if ($resolved_cmd_options === false) {
-												rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' Unsafe path or command framing', $client_public_key) . $end_of_sequence);
-												rrdp_system__count('queries_rrdtool_invalid');
+											if ($exec_result->status === RrdExecutionStatus::PipeBroken) {
+												rrdp_system__count('queries_rrdtool_total');
+												rrdp_system__count('rrd_pipe_broken');
+												rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . $exec_result->errorMessage, $client_public_key) . $end_of_sequence);
 
 												continue;
 											}
 
-											$cmd_options = $resolved_cmd_options;
-
-											rrdp_system__count('queries_rrdtool_total');
-
-											// open a persistent RRDtool pipe only on demand
-											if ($rrdtool_process === false) {
-												$rrdtool_process_pipes	 = rrdtool_pipe_init($rrdp_config);
-
-												if ($rrdtool_process_pipes === false) {
-													rrdp_system__count('rrd_pipe_broken');
-													rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' RRDTOOL_PIPE_UNAVAILABLE', $client_public_key) . $end_of_sequence);
-
-													continue;
+											if ($exec_result->status === RrdExecutionStatus::Invalid) {
+												if ($exec_result->errorMessage !== null) {
+													rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . $exec_result->errorMessage, $client_public_key) . $end_of_sequence);
+												} else {
+													rrdp_system__count('queries_rrdtool_total');
 												}
+												rrdp_system__count('queries_rrdtool_invalid');
 
-												$rrdtool_process = $rrdtool_process_pipes[0];
-												$rrdtool_pipes   = $rrdtool_process_pipes[1];
+												continue;
 											}
 
-											$auto_compression = in_array($cmd, ['xport', 'fetch', 'dump', 'graph', 'graphv', 'updatev ', 'info'], true) && strpos($cmd_options, '--imgformat=PNG') === false;
-											$rrd_exec_status  = rrdtool_pipe_execute($cmd . ' ' . $cmd_options . "\r\n", $rrdtool_pipes, $socket_client, $client_public_key, $auto_compression, false, $end_of_sequence);
+											$cmd_options = $exec_result->resolvedOptions;
+											rrdp_system__count('queries_rrdtool_total');
+											rrdp_system__count('queries_rrdtool_valid');
 
-											if ($rrd_exec_status === true) {
-												rrdp_system__count('queries_rrdtool_valid');
+											// update local cache by valid RRDtool commands for MSR
+											if (__sizeof($rrdp_config['remote_proxies']) > 0 && in_array($cmd, $rrdtool_msr_cmds, true) === true) {
+												__logging(LOGGING_LOCATION_BUFFERED, 'MSR: ' . $cmd . ' ' . $cmd_options, 'MSR', SEVERITY_LEVEL_DEBUG);
+												[$mtime, $time] = explode(' ', microtime());
 
-												// update local cache by valid RRDtool commands for MSR
-												if (__sizeof($rrdp_config['remote_proxies']) > 0 && in_array($cmd , $rrdtool_msr_cmds, true) === true) {
-													__logging(LOGGING_LOCATION_BUFFERED, 'MSR: ' . $cmd . ' ' . $cmd_options , 'MSR', SEVERITY_LEVEL_DEBUG);
-													[$mtime,$time] = explode(' ',microtime());
+												$mtime  = (float) $mtime;
+												$time   = (int) $time;
+												$offset = $time % 10;
+												$block  = $time - $offset + 10;
 
-													$mtime  = (float) $mtime;
-													$time   = (int) $time;
-													$offset = $time % 10;
-													$block  = $time - $offset + 10;
+												$rrdp_status['msr_commands'][$block][$offset + $mtime . '_' . $socket_resource_id] = $cmd . ' ' . $cmd_options;
 
-													$rrdp_status['msr_commands'][$block][$offset + $mtime . '_' . $socket_resource_id] = $cmd . ' ' . $cmd_options;
+												if (__sizeof($rrdp_status['msr_commands']) > 1 || $time >= $block) {
+													$msr_block = key($rrdp_status['msr_commands']);
 
-													if (__sizeof($rrdp_status['msr_commands']) > 1 || $time >= $block) {
-														$msr_block = key($rrdp_status['msr_commands']);
+													$msr_message['type'] = 'msr';
 
-														$msr_message['type'] = 'msr';
+													$msr_message['msr_commands'][$msr_block] = $rrdp_status['msr_commands'][$msr_block];
 
-														$msr_message['msr_commands'][$msr_block] = $rrdp_status['msr_commands'][$msr_block];
-
-														if (@socket_write($ipc_socket_parent, serialize($msr_message) . "\r\n")) {
-															unset($rrdp_status['msr_commands'][$msr_block]);
-															unset($msr_message);
-															$rrdp_status = $rrdp_status_backup;
-															usleep(10000);
-														}
+													if (@socket_write($ipc_socket_parent, serialize($msr_message) . "\r\n")) {
+														unset($rrdp_status['msr_commands'][$msr_block]);
+														unset($msr_message);
+														$rrdp_status = $rrdp_status_backup;
+														usleep(10000);
 													}
 												}
-											} elseif ($rrd_exec_status === null) {
-												// RRDtool pipe broken
-												rrdp_system__count('rrd_pipe_broken');
-												rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . 'RRDTOOL_PIPE_BROKEN', $client_public_key) . $end_of_sequence);
-												proc_terminate($rrdtool_process);
-												rrdtool_pipe_close($rrdtool_process);
-												$rrdtool_process = false;
-											} else {
-												// client tried to execute an invalid or unsupported RRDtool command
-												rrdp_system__count('queries_rrdtool_invalid');
 											}
 										} elseif ($parsed_cmd->category === CommandCategory::Control) {
 											// client wants to quit on a regular basis
@@ -480,7 +489,7 @@ function interact($socket_client) {
 
 													// inherit the full process environment (getenv() unlike $_ENV isn't gated by variables_order)
 													$environment      = array_merge(getenv(), ['RRDP_RRDTOOL_PATH' => $rrdp_config['path_rrdtool']]);
-													$result           = $parsed_options === false ? false : rrdp_run_process(array_merge([PHP_BINARY, '-q', $rrdp_config['path_cli'] . '/removespikes.php'], $parsed_options), $environment);
+													$result           = $parsed_options                        === false ? false : rrdp_run_process(array_merge([PHP_BINARY, '-q', $rrdp_config['path_cli'] . '/removespikes.php'], $parsed_options), $environment);
 													$rrdp_exec_status = $result !== false && $result['status'] === 0;
 													$rrdp_exec_return = $result !== false ? $result['stdout'] . $result['stderr'] : 'Invalid removespikes options';
 
@@ -588,7 +597,5 @@ function interact($socket_client) {
 		}
 	}
 
-	if ($rrdtool_process) {
-		rrdtool_pipe_close($rrdtool_process);
-	}
+	$rrd_executor->close();
 }
