@@ -1,17 +1,14 @@
 <?php
 
-
-declare(strict_types=1);
+declare(strict_types = 1);
 
 namespace Cacti\RrdProxy\Tests\Unit\Context;
 
 use Cacti\RrdProxy\Context\ProxyContext;
 use PHPUnit\Framework\TestCase;
 
-final class ProxyContextTest extends TestCase
-{
-	public function testDefaultsProvideWizardBaselineWithoutConfigFile(): void
-	{
+final class ProxyContextTest extends TestCase {
+	public function testDefaultsProvideWizardBaselineWithoutConfigFile(): void {
 		$context = new ProxyContext();
 
 		self::assertSame('rrdp', $context->getConfig('name'));
@@ -21,8 +18,7 @@ final class ProxyContextTest extends TestCase
 		self::assertSame([], $context->msrBuffer());
 	}
 
-	public function testFromArraysMergesOverridesAndTracksCounters(): void
-	{
+	public function testFromArraysMergesOverridesAndTracksCounters(): void {
 		$context = ProxyContext::fromArrays(
 			['port_client' => 41301, 'path_rra' => '/var/lib/cacti/rra'],
 			['bytes_received' => 128],
