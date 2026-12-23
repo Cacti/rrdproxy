@@ -69,8 +69,8 @@ final class RrdExecutorTest extends TestCase {
 
 	public function testClosesAndResetsPipeWhenExecutionBreaks(): void {
 		$closedProcesses = [];
-		$initCount = 0;
-		$responses = [null, true];
+		$initCount       = 0;
+		$responses       = [null, true];
 
 		$executor = new RrdExecutor(
 			[],
