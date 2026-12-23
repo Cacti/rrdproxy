@@ -27,6 +27,7 @@ use Cacti\RrdProxy\Transport\ClientFrameBuffer;
 use Cacti\RrdProxy\Transport\FrameLimitExceededException;
 use Cacti\RrdProxy\Command\CommandCategory;
 use Cacti\RrdProxy\Command\CommandParser;
+use Cacti\RrdProxy\Command\CustomCommandHandler;
 use Cacti\RrdProxy\Rrd\RrdExecutionStatus;
 use Cacti\RrdProxy\Rrd\RrdExecutor;
 
@@ -81,6 +82,17 @@ function interact($socket_client) {
 	$command_parser = new CommandParser(
 		array_values($rrdtool_cmds),
 		array_values($rrdtool_custom_cmds),
+	);
+
+	$custom_handler = new CustomCommandHandler(
+		$rrdtool_env_vars,
+		$rrdp_client_cnn_params,
+		RRDP_MAX_CLIENT_TIMEOUT,
+		RRDP_VERSION_FULL,
+		static fn (string $name): string|false => getenv($name),
+		static fn (string $assignment): bool => putenv($assignment),
+		RRD_OK,
+		RRD_ERROR,
 	);
 
 	$rrd_executor = new RrdExecutor(
@@ -322,53 +334,25 @@ function interact($socket_client) {
 												continue;
 											}
 
+											$custom_result = $custom_handler->handle($cmd, $options);
+
+											if ($custom_result->handled) {
+												if ($custom_result->newTimeout !== null) {
+													$tv_sec = $custom_result->newTimeout;
+												}
+
+												rrdp_system__socket_write($socket_client, encrypt($custom_result->response, $client_public_key) . $end_of_sequence);
+
+												if ($custom_result->logMessage !== null) {
+													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . $custom_result->logMessage, 'IPC', SEVERITY_LEVEL_DEBUG);
+												}
+
+												continue;
+											}
+
 											switch ($cmd) {
-												case 'setenv':
-													if (__sizeof($options) >= 2 && in_array($options[0], $rrdtool_env_vars, true)) {
-														$enviro_var   = array_shift($options);
-														$enviro_value = str_replace(["\0", "\r", "\n"], '', implode(' ', $options));
-														putenv($enviro_var . '=' . $enviro_value);
-														rrdp_system__socket_write($socket_client, encrypt(RRD_OK, $client_public_key) . $end_of_sequence);
-														__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_OK, 'IPC', SEVERITY_LEVEL_DEBUG);
-													} else {
-														rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' % setenv <name> <value>', $client_public_key) . $end_of_sequence);
-														__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_ERROR, 'IPC', SEVERITY_LEVEL_DEBUG);
-													}
 
-													break;
-												case 'getenv':
-													if (__sizeof($options) == 1 && in_array($options[0], $rrdtool_env_vars, true)) {
-														$output = getenv($options[0]);
-														rrdp_system__socket_write($socket_client, encrypt($output . "\n" . RRD_OK, $client_public_key) . $end_of_sequence);
-														__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . $output . "\n" . RRD_OK, 'IPC', SEVERITY_LEVEL_DEBUG);
-													} else {
-														rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' % getenv <name>', $client_public_key) . $end_of_sequence);
-														__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_ERROR, 'IPC', SEVERITY_LEVEL_DEBUG);
-													}
 
-													break;
-												case 'setcnn':
-													if (__sizeof($options) == 2 && in_array($options[0], $rrdp_client_cnn_params, true)) {
-														if ($options[0] == 'timeout') {
-															if (in_array($options[1], ['null', 'off', 'disabled', '-1'], true)) {
-																$tv_sec = RRDP_MAX_CLIENT_TIMEOUT;
-																rrdp_system__socket_write($socket_client, encrypt('% Timeout ' . $tv_sec . "s.\n" . RRD_OK, $client_public_key) . $end_of_sequence);
-																__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_OK, 'IPC', SEVERITY_LEVEL_DEBUG);
-															} elseif (is_numeric($options[1])) {
-																$tv_sec = (int) min(abs((float) $options[1]), RRDP_MAX_CLIENT_TIMEOUT);
-																rrdp_system__socket_write($socket_client, encrypt('% Timeout ' . $tv_sec . "s.\n" . RRD_OK, $client_public_key) . $end_of_sequence);
-																__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_OK, 'IPC', SEVERITY_LEVEL_DEBUG);
-															} else {
-																rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' % Out of range.', $client_public_key) . $end_of_sequence);
-																__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_ERROR, 'IPC', SEVERITY_LEVEL_DEBUG);
-															}
-														}
-													} else {
-														rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' % setcnn <parameter> <value>', $client_public_key) . $end_of_sequence);
-														__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_ERROR, 'IPC', SEVERITY_LEVEL_DEBUG);
-													}
-
-													break;
 												case 'fc-list':
 													$output = shell_exec('fc-list');
 													rrdp_system__socket_write($socket_client, encrypt($output . "\n" . RRD_OK, $client_public_key) . $end_of_sequence);
@@ -496,11 +480,6 @@ function interact($socket_client) {
 													$response = $rrdp_exec_return . "\r\n" . ($rrdp_exec_status ? RRD_OK : RRD_ERROR);
 													rrdp_system__socket_write($socket_client, encrypt($response, $client_public_key) . $end_of_sequence);
 													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . $response, 'IPC', SEVERITY_LEVEL_DEBUG);
-
-													break;
-												case 'version':
-													rrdp_system__socket_write($socket_client, encrypt(RRDP_VERSION_FULL . "\r\n" . RRD_OK, $client_public_key) . $end_of_sequence);
-													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRDP_VERSION_FULL . "\r\n" . RRD_OK, 'IPC', SEVERITY_LEVEL_DEBUG);
 
 													break;
 												default:
