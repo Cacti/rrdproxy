@@ -2563,11 +2563,18 @@ function handle_child_processes($ipc_sockets, $type, $ssock = false, $arg1 = fal
 
 	$pid = pcntl_fork();
 
-	if ($pid == -1) {
-		// === fork failed ===
-		die;
-		// TODO: handling missing
-	}
+    if ($pid === -1) {
+        // === fork failed ===
+        return \Cacti\RrdProxy\Process\ForkErrorHandler::handle(
+                $ipc_socket_parent,
+                $ipc_socket_child,
+                $arg1,
+                static function (string $message): void {
+                    __logging(LOGGING_LOCATION_BUFFERED, $message, 'SYS', SEVERITY_LEVEL_ERROR);
+                },
+                (int) $type,
+        );
+    }
 
 	if ($pid === 0) {
 		// === child ===
