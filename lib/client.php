@@ -23,6 +23,8 @@
 */
 
 use phpseclib4\Crypt\RSA;
+use Cacti\RrdProxy\Transport\ClientFrameBuffer;
+use Cacti\RrdProxy\Transport\FrameLimitExceededException;
 
 /**
  * Handles a single client connection for its entire lifetime: performs the RSA
@@ -71,8 +73,8 @@ function interact($socket_client) {
 	$real_client_resource_id = rrdp_system__get_resource_id($socket_client);
 	$ipc_parent_resource_id  = rrdp_system__get_resource_id($ipc_socket_parent);
 
-	$input     = '';
-	$ipc_input = '';
+	$frame_buffer = new ClientFrameBuffer($end_of_sequence);
+	$ipc_input    = '';
 
 	while (1) {
 		// setup clients listening to socket for reading
@@ -120,12 +122,11 @@ function interact($socket_client) {
 
 							break 3;
 						} else {
-							$input .= $recv;
 							$max_input_size = $client_authenticated ? RRDP_MAX_REQUEST_SIZE : RRDP_MAX_KEY_SIZE;
-							$has_delimiter  = strpos($input, $end_of_sequence) !== false;
 
-							// enforce the frame limit before the delimiter arrives, so a sender cannot grow the buffer without bound
-							if (!$has_delimiter && strlen($input) > $max_input_size + strlen($end_of_sequence)) {
+							try {
+								$transactions = $frame_buffer->append($recv, $max_input_size);
+							} catch (FrameLimitExceededException) {
 								rrdp_system__socket_write($socket_client, (($client_authenticated) ? encrypt(RRD_ERROR . ' Request too large', $client_public_key) : RRD_ERROR . ' Request too large') . $end_of_sequence);
 								__logging(LOGGING_LOCATION_BUFFERED, 'Client request exceeded the maximum frame size', 'IPC', SEVERITY_LEVEL_WARNING);
 								$rrdp_status['status'] = 'CLOSEDOWN_BY_VIOLATION';
@@ -133,12 +134,8 @@ function interact($socket_client) {
 								break 3;
 							}
 
-							if ($has_delimiter) { // end of one or more transactions detected
-								rrdp_system__count('bytes_received', rrdp_system__calc_bytes($input));
-
-								$transactions = explode($end_of_sequence, $input);
-								$input        = array_pop($transactions);
-
+							if ($transactions !== []) {
+								rrdp_system__count('bytes_received', rrdp_system__calc_bytes($recv));
 								foreach ($transactions as $transaction) {
 									if (strlen($transaction) > $max_input_size) {
 										rrdp_system__socket_write($socket_client, (($client_authenticated) ? encrypt(RRD_ERROR . ' Request too large', $client_public_key) : RRD_ERROR . ' Request too large') . $end_of_sequence);
@@ -547,8 +544,8 @@ function interact($socket_client) {
 									}
 								}
 
-								if (strlen($input) > $max_input_size) {
-									rrdp_system__socket_write($socket_client, (($client_authenticated) ? encrypt(RRD_ERROR . ' Request too large', $client_public_key) : RRD_ERROR . ' Request too large') . $end_of_sequence);
+								if ($frame_buffer->hasOversizedPendingFrame($max_input_size)) {
+									rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' Request too large', $client_public_key) . $end_of_sequence);
 									__logging(LOGGING_LOCATION_BUFFERED, 'Client request exceeded the maximum frame size', 'IPC', SEVERITY_LEVEL_WARNING);
 									$rrdp_status['status'] = 'CLOSEDOWN_BY_VIOLATION';
 
