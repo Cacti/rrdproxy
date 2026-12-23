@@ -2040,9 +2040,6 @@ function rrdp_cmd__show_msr($arg) {
 				}
 
 				break;
-			case 'health':
-			case 'status':
-				break;
 			default:
 				$output = '% Unrecognized command' . $arg . NL;
 

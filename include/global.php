@@ -345,8 +345,6 @@ $rrdp_help_messages = [
 						'info'=> 'Display replication state',
 						'?'   => [
 							'buffer' => 'Display current replication buffer',
-							'health' => 'Health status',
-							'status' => 'Show current state of the MSR process',
 						],
 					],
 					'processes' => 'Display running child processes',
