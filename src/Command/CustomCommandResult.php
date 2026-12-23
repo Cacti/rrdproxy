@@ -10,6 +10,7 @@ final readonly class CustomCommandResult {
 		public string $response = '',
 		public ?string $logMessage = null,
 		public ?int $newTimeout = null,
+		public bool $succeeded = false,
 	) {
 	}
 

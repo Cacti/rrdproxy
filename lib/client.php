@@ -27,6 +27,7 @@ use Cacti\RrdProxy\Transport\ClientFrameBuffer;
 use Cacti\RrdProxy\Transport\FrameLimitExceededException;
 use Cacti\RrdProxy\Command\CommandCategory;
 use Cacti\RrdProxy\Command\CommandParser;
+use Cacti\RrdProxy\Command\RraCommandHandler;
 use Cacti\RrdProxy\Command\CustomCommandHandler;
 use Cacti\RrdProxy\Rrd\RrdExecutionStatus;
 use Cacti\RrdProxy\Rrd\RrdExecutor;
@@ -91,6 +92,27 @@ function interact($socket_client) {
 		RRDP_VERSION_FULL,
 		static fn (string $name): string|false => getenv($name),
 		static fn (string $assignment): bool => putenv($assignment),
+		RRD_OK,
+		RRD_ERROR,
+	);
+
+	$rra_handler = new RraCommandHandler(
+		$rrdp_config['path_rra'],
+		$rrdp_config['path_rra_archive'],
+		$rrdp_config['path_rrdtool'],
+		$rrdp_config['path_cli'],
+		PHP_BINARY,
+		static fn (string $path, bool $mustExist = true): string|false => rrdp_resolve_rra_path($path, $mustExist),
+		static fn (string $base, string $relative, bool $mustExist = true): string|false => rrdp_resolve_path_within($base, $relative, $mustExist),
+		static fn (string $path, string $base): bool => rrdp_path_is_within($path, $base),
+		static fn (string $command): string|false|null => shell_exec($command),
+		static function (string $rawOptions): array|false {
+			$parsed = rrdp_parse_removespikes_options($rawOptions);
+
+			return $parsed === false ? false : array_values($parsed);
+		},
+		static fn (array $command, array $environment): array|false => rrdp_run_process($command, $environment),
+		static fn (): array => getenv(),
 		RRD_OK,
 		RRD_ERROR,
 	);
@@ -350,140 +372,24 @@ function interact($socket_client) {
 												continue;
 											}
 
-											switch ($cmd) {
+											$custom_result = $custom_handler->handle($cmd, $options);
 
+											if (!$custom_result->handled) {
+												$custom_result = $rra_handler->handle($cmd, $options, $cmd_options);
+											}
 
-												case 'fc-list':
-													$output = shell_exec('fc-list');
-													rrdp_system__socket_write($socket_client, encrypt($output . "\n" . RRD_OK, $client_public_key) . $end_of_sequence);
-													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_OK, 'IPC', SEVERITY_LEVEL_DEBUG);
+											if ($custom_result->handled) {
+												if ($custom_result->newTimeout !== null) {
+													$tv_sec = $custom_result->newTimeout;
+												}
 
-													break;
-												case 'rrd-list':
-													// scan RRA folder
-													clearstatcache();
-													$buffer            = '';
-													$rra_path_absolute = realpath($rrdp_config['path_rra']);
+												rrdp_system__socket_write($socket_client, encrypt($custom_result->response, $client_public_key) . $end_of_sequence);
 
-													if ($rra_path_absolute === false) {
-														rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' RRA path is unavailable', $client_public_key) . $end_of_sequence);
+												if ($custom_result->logMessage !== null) {
+													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . $custom_result->logMessage, 'IPC', SEVERITY_LEVEL_DEBUG);
+												}
 
-														break;
-													}
-
-													$dir_iterator = new RecursiveDirectoryIterator($rra_path_absolute);
-													$iterator     = new RecursiveIteratorIterator($dir_iterator, RecursiveIteratorIterator::SELF_FIRST);
-
-													foreach ($iterator as $file) {
-														$resolved_path = realpath($file->getPathname());
-
-														if ($resolved_path !== false
-															&& rrdp_path_is_within($resolved_path, $rra_path_absolute)
-															&& str_ends_with(strtolower($resolved_path), '.rrd')) {
-															$buffer .= ltrim(substr($resolved_path, strlen($rra_path_absolute)), DIRECTORY_SEPARATOR) . ',' . $file->getSize() . ',' . $file->getMTime() . "\r\n";
-														}
-													}
-
-													$buffer .= RRD_OK;
-
-													$buffer_length     = strlen($buffer);
-													$buffer            = gzencode($buffer,1);
-													$buffer_length_new = strlen($buffer);
-
-													rrdp_system__socket_write($read_socket, encrypt($buffer, $client_public_key) . $end_of_sequence);
-													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . RRD_OK . ', payload: ' . $buffer_length_new . ' Bytes, compression: on , ratio: ' . round(($buffer_length / $buffer_length_new),2) . ' , packets: 1', 'IPC', SEVERITY_LEVEL_DEBUG);
-
-													break;
-												case 'filemtime':
-													$path = __sizeof($options) === 1 ? rrdp_resolve_rra_path($options[0]) : false;
-
-													$mtime    = $path !== false ? filemtime($path) : false;
-													$response = $mtime === false ? RRD_ERROR : $mtime . "\r\n" . RRD_OK;
-
-													rrdp_system__socket_write($socket_client, encrypt($response, $client_public_key) . $end_of_sequence);
-													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . $response, 'IPC', SEVERITY_LEVEL_DEBUG);
-
-													break;
-												case 'file_exists':
-												case 'is_dir':
-													$path = __sizeof($options) === 1 ? rrdp_resolve_rra_path($options[0]) : false;
-
-													$rrdp_exec_status = $path !== false && $cmd($path);
-
-													rrdp_system__socket_write($socket_client, encrypt(($rrdp_exec_status === true) ? RRD_OK : RRD_ERROR , $client_public_key) . $end_of_sequence);
-													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . (($rrdp_exec_status === true) ? RRD_OK : RRD_ERROR), 'IPC', SEVERITY_LEVEL_DEBUG);
-
-													break;
-												case 'mkdir':
-													$path = __sizeof($options) === 1 ? rrdp_resolve_rra_path($options[0], false) : false;
-
-													$rrdp_exec_status = $path !== false && mkdir($path, 0700, true);
-
-													rrdp_system__socket_write($socket_client, encrypt(($rrdp_exec_status === true) ? RRD_OK : RRD_ERROR , $client_public_key) . $end_of_sequence);
-													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . (($rrdp_exec_status === true) ? RRD_OK : RRD_ERROR), 'IPC', SEVERITY_LEVEL_DEBUG);
-
-													break;
-												case 'rmdir':
-													$path = __sizeof($options) === 1 ? rrdp_resolve_rra_path($options[0]) : false;
-
-													$root = realpath($rrdp_config['path_rra']);
-
-													// Remove the named directory, never the target of a final symlink.
-													$rrdp_exec_status = $path !== false && $root !== false && $path !== $root && is_dir($path)
-														&& @rmdir($root . '/' . rtrim(str_replace('\\', '/', $options[0]), '/'));
-													rrdp_system__socket_write($socket_client, encrypt($rrdp_exec_status ? RRD_OK : RRD_ERROR, $client_public_key) . $end_of_sequence);
-
-													break;
-												case 'archive':
-													$source_file  = __sizeof($options) === 1 ? rrdp_resolve_rra_path($options[0]) : false;
-													$archive_base = $rrdp_config['path_rra_archive'] ? realpath($rrdp_config['path_rra_archive']) : false;
-
-													if ($source_file !== false && str_ends_with(strtolower($source_file), '.rrd') && $archive_base !== false) {
-														$relative    = ltrim(substr($source_file, strlen(realpath($rrdp_config['path_rra']))), DIRECTORY_SEPARATOR);
-														$target_file = rrdp_resolve_path_within($archive_base, $relative, false);
-
-														if ($target_file !== false) {
-															$target_dir = dirname($target_file);
-
-															if (!is_dir($target_dir)) {
-																mkdir($target_dir, 0700, true);
-															}
-
-															$rrdp_exec_status = rename($source_file, $target_file);
-														}
-													} else {
-														$rrdp_exec_status = false;
-													}
-
-													rrdp_system__socket_write($socket_client, encrypt((($rrdp_exec_status === true) ? RRD_OK : RRD_ERROR), $client_public_key) . $end_of_sequence);
-													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . (($rrdp_exec_status === true) ? RRD_OK : RRD_ERROR), 'IPC', SEVERITY_LEVEL_DEBUG);
-
-													break;
-												case 'unlink':
-													$path = __sizeof($options) === 1 ? rrdp_resolve_rra_path($options[0]) : false;
-
-													$rrdp_exec_status = $path !== false && str_ends_with(strtolower($path), '.rrd') && unlink($path);
-
-													rrdp_system__socket_write($socket_client, encrypt((($rrdp_exec_status === true) ? RRD_OK : RRD_ERROR), $client_public_key) . $end_of_sequence);
-													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . (($rrdp_exec_status === true) ? RRD_OK : RRD_ERROR), 'IPC', SEVERITY_LEVEL_DEBUG);
-
-													break;
-												case 'removespikes':
-													$parsed_options   = rrdp_parse_removespikes_options($cmd_options);
-
-													// inherit the full process environment (getenv() unlike $_ENV isn't gated by variables_order)
-													$environment      = array_merge(getenv(), ['RRDP_RRDTOOL_PATH' => $rrdp_config['path_rrdtool']]);
-													$result           = $parsed_options                        === false ? false : rrdp_run_process(array_merge([PHP_BINARY, '-q', $rrdp_config['path_cli'] . '/removespikes.php'], $parsed_options), $environment);
-													$rrdp_exec_status = $result !== false && $result['status'] === 0;
-													$rrdp_exec_return = $result !== false ? $result['stdout'] . $result['stderr'] : 'Invalid removespikes options';
-
-													$response = $rrdp_exec_return . "\r\n" . ($rrdp_exec_status ? RRD_OK : RRD_ERROR);
-													rrdp_system__socket_write($socket_client, encrypt($response, $client_public_key) . $end_of_sequence);
-													__logging(LOGGING_LOCATION_BUFFERED, 'RESPONSE: ' . $response, 'IPC', SEVERITY_LEVEL_DEBUG);
-
-													break;
-												default:
-													break;
+												$rrdp_exec_status = $custom_result->succeeded;
 											}
 
 											// update local cache for MSR
