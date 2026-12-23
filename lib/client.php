@@ -25,6 +25,8 @@
 use phpseclib4\Crypt\RSA;
 use Cacti\RrdProxy\Transport\ClientFrameBuffer;
 use Cacti\RrdProxy\Transport\FrameLimitExceededException;
+use Cacti\RrdProxy\Command\CommandCategory;
+use Cacti\RrdProxy\Command\CommandParser;
 
 /**
  * Handles a single client connection for its entire lifetime: performs the RSA
@@ -75,6 +77,11 @@ function interact($socket_client) {
 
 	$frame_buffer = new ClientFrameBuffer($end_of_sequence);
 	$ipc_input    = '';
+
+	$command_parser = new CommandParser(
+		array_values($rrdtool_cmds),
+		array_values($rrdtool_custom_cmds),
+	);
 
 	while (1) {
 		// setup clients listening to socket for reading
@@ -204,26 +211,13 @@ function interact($socket_client) {
 											}
 										}
 
-										// take care of invalid blanks
-										$transaction = trim($transaction);
-
-										if (strpos($transaction, ' ') != false) {
-											$options     = explode(' ', $transaction, 2);
-											$cmd         = $options[0];
-											$cmd_options = $options[1];
-										} else {
-											$cmd         = $transaction;
-											$cmd_options = '';
-										}
-
-										// try to react as similar as possible
-										if (!$cmd) {
-											$cmd = 'info';
-										}
+										$parsed_cmd  = $command_parser->parse($transaction);
+										$cmd         = $parsed_cmd->name;
+										$cmd_options = $parsed_cmd->options;
 
 										__logging(LOGGING_LOCATION_BUFFERED, 'REQUEST: ' . $cmd . ' ' . $cmd_options , 'IPC', SEVERITY_LEVEL_DEBUG);
 
-										if (in_array($cmd, $rrdtool_cmds, true) === true) {
+										if ($parsed_cmd->category === CommandCategory::Rrdtool) {
 											// path checks run per token in rrdp_resolve_command_paths(), which knows display text from paths
 											if (rrdp_command_has_unsafe_framing($cmd_options)) {
 												rrdp_system__socket_write($socket_client, encrypt(RRD_ERROR . ' Unsafe path or command framing', $client_public_key) . $end_of_sequence);
@@ -304,12 +298,12 @@ function interact($socket_client) {
 												// client tried to execute an invalid or unsupported RRDtool command
 												rrdp_system__count('queries_rrdtool_invalid');
 											}
-										} elseif (in_array($cmd, ['exit', 'quit', 'shutdown'], true) === true) {
+										} elseif ($parsed_cmd->category === CommandCategory::Control) {
 											// client wants to quit on a regular basis
 											$rrdp_status['status'] = 'CLOSEDOWN_BY_CLIENT_CMD';
 
 											break 4;
-										} elseif (in_array($cmd, $rrdtool_custom_cmds, true)) {
+										} elseif ($parsed_cmd->category === CommandCategory::Custom) {
 											$rrdp_exec_status = false;
 											$options          = rrdp_command_arguments($cmd_options);
 
