@@ -8,3 +8,5 @@
 !lib/*.php
 !tests/
 !tests/*.php
+!src/
+!src/**

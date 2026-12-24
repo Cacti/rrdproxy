@@ -97,8 +97,8 @@ function interact($socket_client) {
 	);
 
 	$rra_handler = new RraCommandHandler(
-		$rrdp_config['path_rra'],
-		$rrdp_config['path_rra_archive'],
+		$rrdp_config['path_rra'] ?? '',
+		$rrdp_config['path_rra_archive'] ?? '',
 		$rrdp_config['path_rrdtool'],
 		$rrdp_config['path_cli'],
 		PHP_BINARY,
@@ -122,7 +122,7 @@ function interact($socket_client) {
 		static fn (string $options): bool => rrdp_command_has_unsafe_framing($options),
 		static fn (string $command, string $options): string|false => rrdp_resolve_command_paths($command, $options),
 		static fn (array $config): array|false => rrdtool_pipe_init($config),
-		static function (string $commandLine, array $pipes, bool $autoCompression) use ($socket_client, $client_public_key, $end_of_sequence): ?bool {
+		static function (string $commandLine, array $pipes, bool $autoCompression) use ($socket_client, &$client_public_key, $end_of_sequence): ?bool {
 			$result = rrdtool_pipe_execute(
 				$commandLine,
 				$pipes,

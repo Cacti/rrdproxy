@@ -1,4 +1,4 @@
-ARG PHP_VERSION=8.2
+ARG PHP_VERSION=8.4
 ARG PHP_IMAGE=php:${PHP_VERSION}-cli
 FROM composer:2@sha256:faffbcaa22e8687143d4d26d474105f78a9ab13cd2835e3292b52d2768d75e50 AS composer
 FROM ${PHP_IMAGE}
@@ -21,6 +21,7 @@ COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-interaction --prefer-dist --no-plugins --no-scripts
 COPY include/global.php include/
 COPY lib/ lib/
+COPY src/ src/
 COPY rrdtool-proxy.php ./
 COPY tests/*.php tests/
 

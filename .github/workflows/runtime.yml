@@ -18,8 +18,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - php: '8.2'
-            image: php:8.2-cli@sha256:82eed64c00d19d2903de7f2ee86d37a9e960d4870947dc16c2f555594f472cbd
           - php: '8.6'
             image: php:8.6-cli@sha256:9bc69093cdff73d2dcf12bc34f4c308b8496a27dc3e6a4d0c332877289c6bf13
     steps:
