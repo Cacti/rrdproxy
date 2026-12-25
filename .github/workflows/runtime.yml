@@ -18,6 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - php: '8.4'
+            image: php:8.4-cli@sha256:d651ca5519da2540f5c7c90488f6e6296a8a768abe6d379a6f53b73d5c413b89
           - php: '8.6'
             image: php:8.6-cli@sha256:9bc69093cdff73d2dcf12bc34f4c308b8496a27dc3e6a4d0c332877289c6bf13
     steps:
@@ -28,3 +30,24 @@ jobs:
         run: docker build --build-arg PHP_IMAGE=${{ matrix.image }} -f tests/Dockerfile -t rrdproxy-e2e .
       - name: Run the daemon end to end
         run: docker run --rm --init --network none --read-only --tmpfs /tmp:mode=1777 rrdproxy-e2e
+  quality:
+    name: Unit tests and PHPStan (PHP 8.4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.4'
+          extensions: gmp, ldap, mbstring, openssl, pcntl, posix, sockets, zlib
+          coverage: none
+          tools: composer:v2
+      - name: Install locked dependencies
+        run: composer install --no-interaction --prefer-dist --no-plugins --no-scripts
+      - name: Unit tests
+        run: composer test:unit
+      - name: PHPStan
+        if: ${{ !cancelled() }}
+        run: composer phpstan

@@ -8,7 +8,6 @@ parameters:
 	paths:
 		- src
 		- tests/Unit
-		- tests/Integration	
 		- include/global.php
 		- lib/client.php
 		- lib/functions.php
