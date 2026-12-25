@@ -26,7 +26,7 @@
     "type": "composer-plugin",
     "license": "GPL-2.0-only",
     "require": {
-        "php": "^8.2",
+        "php": "^8.4",
         "ext-gmp": "*",
         "ext-json": "*",
         "ext-ldap": "*",
@@ -35,7 +35,14 @@
         "ext-pcntl": "*",
         "ext-posix": "*",
         "ext-sockets": "*",
+        "ext-zlib": "*",
         "phpseclib/phpseclib": "^4.0"
+    },
+    "require-dev": {
+        "friendsofphp/php-cs-fixer": "^3.86",
+        "overtrue/phplint": "^9.6",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^11.0"
     },
     "suggest": {
         "friendsofphp/php-cs-fixer": "^3.13"
@@ -52,22 +59,30 @@
             "type": "github"
         }
     ],
+    "autoload": {
+        "psr-4": {
+            "Cacti\\RrdProxy\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Cacti\\RrdProxy\\Tests\\": "tests/"
+        }
+    },
     "minimum-stability": "stable",
     "prefer-stable": true,
     "config": {
         "sort-packages": true,
-		"vendor-dir": "vendor"
+        "vendor-dir": "vendor"
     },
     "scripts": {
-		"test": "php tests/run.php",
+        "test": "phpunit",
+        "test:unit": "phpunit --testsuite Unit",
+        "test:integration": "phpunit --testsuite Integration",
+        "test:e2e": "php tests/run.php",
         "lint": "phplint lint --exclude=vendor",
-		"phpstan": "phpstan analyse --no-progress --debug",
+        "phpstan": "phpstan analyse --no-progress --debug",
         "phpcsfixer": "php-cs-fixer fix --allow-unsupported-php-version=yes --dry-run --diff --config=./.php-cs-fixer.php ",
         "phpcsfixit": "php-cs-fixer fix "
-    },
-    "require-dev": {
-        "friendsofphp/php-cs-fixer": "^3.86",
-        "overtrue/phplint": "^9.6",
-        "phpstan/phpstan": "^2.1"
     }
 }

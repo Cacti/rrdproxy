@@ -4,8 +4,10 @@ includes:
 parameters:
 	parallel:
 		maximumNumberOfProcesses: 1
-	level: 6
+	level: 8
 	paths:
+		- src
+		- tests/Unit
 		- include/global.php
 		- lib/client.php
 		- lib/functions.php

@@ -425,26 +425,35 @@ while ($__server_listening) {
 
 					// verify authorization
 					if (array_key_exists($ip, $rrdp_config['remote_clients']) === true) {
-						// setup IPC
-						socket_create_pair(AF_UNIX, SOCK_STREAM, 0, $ipc_sockets);
-						[$ipc_socket_parent, $ipc_socket_child] = $ipc_sockets;
-						$socket_resource_id                     = rrdp_system__get_resource_id($ipc_socket_child);
+                        // setup IPC
+                        if (@socket_create_pair(AF_UNIX, SOCK_STREAM, 0, $ipc_sockets) === false) {
+                            if ($socket_descriptor instanceof Socket) {
+                                @socket_close($socket_descriptor);
+                            }
+                            rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Unable to create IPC socket pair for client [IP: ' . $ip . '].', 'SYS', SEVERITY_LEVEL_ERROR);
+                        } else {
+                            [$ipc_socket_parent, $ipc_socket_child] = $ipc_sockets;
+                            $socket_resource_id                     = rrdp_system__get_resource_id($ipc_socket_child);
 
-						// fork a child process for that connection
-						$pid                                   = handle_child_processes($ipc_sockets, 3, $rrdp_client, $socket_descriptor);
-						$rrdp_clients[$pid]['ip']              = $ip;
-						$rrdp_clients[$pid]['ipc']             = $socket_resource_id;
-						$rrdp_clients[$pid]['type']            = 'C';
-						$rrdp_clients[$pid]['client_socket']   = $socket_descriptor;
-						$rrdp_ipc_sockets[$socket_resource_id] = $ipc_sockets;
+                            // fork a child process for that connection
+                            $pid = handle_child_processes($ipc_sockets, 3, $rrdp_client, $socket_descriptor);
 
-						rrdp_system__update('max_client_connections');
-						rrdp_system__logging(LOGGING_LOCATION_BUFFERED, '#' . $socket_resource_id . ' Default connection request [IP: ' . $ip . '] granted.', 'ACL', SEVERITY_LEVEL_DEBUG);
-					} else {
-						@socket_write($socket_descriptor, 'ERROR: Access denied.' . NL);
-						@socket_close($socket_descriptor);
-						rrdp_system__count('connections_refused');
-						rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Client connection request [IP: ' . $ip . '] rejected.', 'ACL', SEVERITY_LEVEL_WARNING);
+                            if ($pid > 0) {
+                                $rrdp_clients[$pid]['ip']              = $ip;
+                                $rrdp_clients[$pid]['ipc']             = $socket_resource_id;
+                                $rrdp_clients[$pid]['type']            = 'C';
+                                $rrdp_clients[$pid]['client_socket']   = $socket_descriptor;
+                                $rrdp_ipc_sockets[$socket_resource_id] = $ipc_sockets;
+
+                                rrdp_system__update('max_client_connections');
+                                rrdp_system__logging(LOGGING_LOCATION_BUFFERED, '#' . $socket_resource_id . ' Default connection request [IP: ' . $ip . '] granted.', 'ACL', SEVERITY_LEVEL_DEBUG);
+                            }
+                        }
+                    }else {
+						    @socket_write($socket_descriptor, 'ERROR: Access denied.' . NL);
+						    @socket_close($socket_descriptor);
+						    rrdp_system__count('connections_refused');
+						    rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Client connection request [IP: ' . $ip . '] rejected.', 'ACL', SEVERITY_LEVEL_WARNING);
 					}
 				} else {
 					rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Critical: Maximum number of client connections has been exhausted. Check system setup ("ulimit -n")!', 'SYS', SEVERITY_LEVEL_ALERT);
@@ -2030,9 +2039,6 @@ function rrdp_cmd__show_msr($arg) {
 				}
 
 				break;
-			case 'health':
-			case 'status':
-				break;
 			default:
 				$output = '% Unrecognized command' . $arg . NL;
 
@@ -2562,11 +2568,18 @@ function handle_child_processes($ipc_sockets, $type, $ssock = false, $arg1 = fal
 
 	$pid = pcntl_fork();
 
-	if ($pid == -1) {
-		// === fork failed ===
-		die;
-		// TODO: handling missing
-	}
+    if ($pid === -1) {
+        // === fork failed ===
+        return \Cacti\RrdProxy\Process\ForkErrorHandler::handle(
+                $ipc_socket_parent,
+                $ipc_socket_child,
+                $arg1,
+                static function (string $message): void {
+                    __logging(LOGGING_LOCATION_BUFFERED, $message, 'SYS', SEVERITY_LEVEL_ERROR);
+                },
+                (int) $type,
+        );
+    }
 
 	if ($pid === 0) {
 		// === child ===

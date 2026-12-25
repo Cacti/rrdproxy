@@ -1,6 +1,12 @@
 parameters:
 	ignoreErrors:
 		-
+			message: '#^Argument of an invalid type array\<int, string\>\|null supplied for foreach, only iterables are supported\.$#'
+			identifier: foreach.nonIterable
+			count: 1
+			path: cli/removespikes.php
+
+		-
 			message: '#^Function removeComments\(\) should return array\<int, string\>\|null but return statement is missing\.$#'
 			identifier: return.missing
 			count: 1
@@ -13,8 +19,38 @@ parameters:
 			path: cli/removespikes.php
 
 		-
+			message: '#^Loose comparison using \=\= between float and ''NAN'' will always evaluate to false\.$#'
+			identifier: equal.alwaysFalse
+			count: 1
+			path: cli/removespikes.php
+
+		-
 			message: '#^Offset ''cacti_server_os'' does not exist on array\{\}\.$#'
 			identifier: offsetAccess.notFound
+			count: 1
+			path: cli/removespikes.php
+
+		-
+			message: '#^Parameter \#1 \$directory of function tempnam expects string, string\|false given\.$#'
+			identifier: argument.type
+			count: 3
+			path: cli/removespikes.php
+
+		-
+			message: '#^Parameter \#1 \$output of function removeComments expects array\<int, string\>, list\<string\>\|false given\.$#'
+			identifier: argument.type
+			count: 1
+			path: cli/removespikes.php
+
+		-
+			message: '#^Parameter \#1 \$output of function updateXML expects array\<int, string\>, array\<int, string\>\|null given\.$#'
+			identifier: argument.type
+			count: 2
+			path: cli/removespikes.php
+
+		-
+			message: '#^Parameter \#1 \$value of function sizeof expects array\|Countable, array\<int, string\>\|null given\.$#'
+			identifier: argument.type
 			count: 1
 			path: cli/removespikes.php
 
@@ -25,14 +61,68 @@ parameters:
 			path: cli/removespikes.php
 
 		-
-			message: '#^Parameter \#1 \$num of function abs expects float\|int, string given\.$#'
+			message: '#^Parameter \#1 \$output of function encrypt expects string, string\|false given\.$#'
 			identifier: argument.type
 			count: 1
 			path: lib/client.php
 
 		-
+			message: '#^Parameter \#1 \$socket of function socket_getpeername expects Socket, resource\|Socket given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/client.php
+
+		-
+			message: '#^Parameter \#1 \$socket of function socket_set_block expects Socket, resource\|Socket given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/client.php
+
+		-
+			message: '#^Parameter \#1 \$socket of function socket_set_option expects Socket, resource\|Socket given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/client.php
+
+		-
+			message: '#^Parameter \#1 \$string of function strlen expects string, string\|false given\.$#'
+			identifier: argument.type
+			count: 2
+			path: lib/client.php
+
+		-
 			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
+			count: 1
+			path: lib/functions.php
+
+		-
+			message: '#^Function rrdp_escape_control_chars\(\) should return string but returns string\|null\.$#'
+			identifier: return.type
+			count: 1
+			path: lib/functions.php
+
+		-
+			message: '#^Function rrdp_parse_removespikes_options\(\) should return array\<int, string\>\|false but returns list\<non\-empty\-string\|null\>\|false\.$#'
+			identifier: return.type
+			count: 1
+			path: lib/functions.php
+
+		-
+			message: '#^Offset 1 might not exist on non\-empty\-string\|null\.$#'
+			identifier: offsetAccess.notFound
+			count: 1
+			path: lib/functions.php
+
+		-
+			message: '#^Parameter \#1 \$command of function proc_open expects list\<string\>\|string, array\<int, string\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/functions.php
+
+		-
+			message: '#^Parameter \#1 \$socket of function socket_write expects Socket, resource\|Socket given\.$#'
+			identifier: argument.type
 			count: 1
 			path: lib/functions.php
 
@@ -49,14 +139,56 @@ parameters:
 			path: lib/functions.php
 
 		-
+			message: '#^Parameter \#2 \$offset of function substr expects int, float\|int\<4, max\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/functions.php
+
+		-
+			message: '#^Parameter \#2 \$subject of function preg_match expects string, string\|null given\.$#'
+			identifier: argument.type
+			count: 4
+			path: lib/functions.php
+
+		-
+			message: '#^Parameter \#3 \$length of function substr expects int\|null, float\|int\<1, max\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/functions.php
+
+		-
 			message: '#^Unreachable statement \- code above always terminates\.$#'
 			identifier: deadCode.unreachable
 			count: 2
 			path: lib/functions.php
 
 		-
-			message: '#^Comparison operation "\<" between int\<80200, 80599\> and 80200 is always false\.$#'
+			message: '#^Comparison operation "\<" between int\<80400, 80699\> and 80200 is always false\.$#'
 			identifier: smaller.alwaysFalse
+			count: 1
+			path: lib/wizard.php
+
+		-
+			message: '#^Parameter \#1 \$codepoint of function chr expects int\<0, 255\>, \(float\|int\) given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/wizard.php
+
+		-
+			message: '#^Parameter \#1 \$codepoint of function chr expects int\<0, 255\>, int\<\-25, 280\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/wizard.php
+
+		-
+			message: '#^Parameter \#2 \$timestamp of function date expects int\|null, int\<0, max\>\|false given\.$#'
+			identifier: argument.type
+			count: 6
+			path: lib/wizard.php
+
+		-
+			message: '#^Parameter \#3 \$options of function filter_var expects array\|int, array\<mixed\>\|false given\.$#'
+			identifier: argument.type
 			count: 1
 			path: lib/wizard.php
 
@@ -97,13 +229,13 @@ parameters:
 			path: rrdtool-proxy.php
 
 		-
-			message: '#^Comparison operation "\<" between int\<80200, 80599\> and 80200 is always false\.$#'
+			message: '#^Comparison operation "\<" between int\<80400, 80699\> and 80200 is always false\.$#'
 			identifier: smaller.alwaysFalse
 			count: 1
 			path: rrdtool-proxy.php
 
 		-
-			message: '#^Comparison operation "\>\=" between int\<80200, 80599\> and 80000 is always true\.$#'
+			message: '#^Comparison operation "\>\=" between int\<80400, 80699\> and 80000 is always true\.$#'
 			identifier: greaterOrEqual.alwaysTrue
 			count: 2
 			path: rrdtool-proxy.php
@@ -121,9 +253,99 @@ parameters:
 			path: rrdtool-proxy.php
 
 		-
+			message: '#^Offset 1 might not exist on array\{\}\|array\{non\-falsy\-string, non\-empty\-string, non\-empty\-string\}\.$#'
+			identifier: offsetAccess.notFound
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Offset 2 might not exist on array\{\}\|array\{non\-falsy\-string, non\-empty\-string, non\-empty\-string\}\.$#'
+			identifier: offsetAccess.notFound
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$arg of function rrdp_cmd__show_logging expects string\|false, string\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$arg of function rrdp_cmd__show_msr expects string\|false, string\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$callback of function set_error_handler expects \(callable\(int, string, string, int\)\: bool\)\|null, ''__errorHandler'' given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$key of static method phpseclib4\\Crypt\\Common\\AsymmetricKey\:\:loadPrivateKey\(\) expects array\|string, string\|false given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$object of function rrdp_system__get_resource_id expects resource\|Socket, Socket\|false given\.$#'
+			identifier: argument.type
+			count: 2
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$object of function rrdp_system__get_resource_id expects resource\|Socket, resource\|Socket\|string given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$object of function spl_object_id expects object, resource\|Socket given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$process of function proc_close expects resource, resource\|false given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$socket of function rrdp_system__socket_write expects resource\|Socket, resource\|Socket\|string given\.$#'
+			identifier: argument.type
+			count: 5
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$socket of function socket_close expects Socket, Socket\|false given\.$#'
+			identifier: argument.type
+			count: 4
+			path: rrdtool-proxy.php
+
+		-
 			message: '#^Parameter \#1 \$socket of function socket_close expects Socket, bool given\.$#'
 			identifier: argument.type
 			count: 3
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$socket of function socket_close expects Socket, resource\|Socket given\.$#'
+			identifier: argument.type
+			count: 2
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$socket of function socket_getpeername expects Socket, Socket\|false given\.$#'
+			identifier: argument.type
+			count: 2
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$socket of function socket_set_option expects Socket, resource\|Socket given\.$#'
+			identifier: argument.type
+			count: 1
 			path: rrdtool-proxy.php
 
 		-
@@ -133,13 +355,85 @@ parameters:
 			path: rrdtool-proxy.php
 
 		-
+			message: '#^Parameter \#1 \$socket of function socket_shutdown expects Socket, resource\|Socket given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$socket of function socket_write expects Socket, Socket\|false given\.$#'
+			identifier: argument.type
+			count: 7
+			path: rrdtool-proxy.php
+
+		-
 			message: '#^Parameter \#1 \$socket_client of function interact expects resource\|Socket, bool given\.$#'
 			identifier: argument.type
 			count: 1
 			path: rrdtool-proxy.php
 
 		-
+			message: '#^Parameter \#1 \$str of function rrdp_system__calc_bytes expects string, string\|false given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$string of function trim expects string, string\|false given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#1 \$value of function intval expects array\|bool\|float\|GMP\|int\|resource\|SimpleXMLElement\|string\|null, resource\|Socket given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#2 \$args of function rrdp_system__filter expects array\<int, string\>, array\<int, string\>\|false given\.$#'
+			identifier: argument.type
+			count: 2
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#2 \$array of function implode expects array, array\<string, string\>\|false given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#2 \$haystack of function in_array expects array, array\<string, string\>\|false given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#2 \$size of function ftruncate expects int\<0, max\>, int given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#2 \$string of function explode expects string, string\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
 			message: '#^Parameter \#3 \$ssock of function handle_child_processes expects bool, Socket given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#3 \$subject of function str_replace expects array\<string\>\|string, string\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: rrdtool-proxy.php
+
+		-
+			message: '#^Parameter \#4 \$arg1 of function handle_child_processes expects bool, Socket\|false given\.$#'
 			identifier: argument.type
 			count: 1
 			path: rrdtool-proxy.php
@@ -165,12 +459,6 @@ parameters:
 		-
 			message: '#^Strict comparison using \!\=\= between true and false will always evaluate to true\.$#'
 			identifier: notIdentical.alwaysTrue
-			count: 1
-			path: rrdtool-proxy.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between Socket and false will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
 			count: 1
 			path: rrdtool-proxy.php
 
