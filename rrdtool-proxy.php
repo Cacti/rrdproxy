@@ -1285,19 +1285,18 @@ function rrdp_system__convert2bytes($val) {
 	preg_match('/^\s*([0-9.]+)\s*([KMGTPE])B?\s*$/i', $val, $matches);
 	$num = (float)$matches[1];
 
-	switch (strtoupper($matches[2])) {
-		case 'E':
-			$num = $num * 1024;
-		case 'P':
-			$num = $num * 1024;
-		case 'T':
-			$num = $num * 1024;
-		case 'G':
-			$num = $num * 1024;
-		case 'M':
-			$num = $num * 1024;
-		case 'K':
-			$num = $num * 1024;
+	// Each unit is a further factor of 1024 above the previous one.
+	$exponent = [
+		'K' => 1,
+		'M' => 2,
+		'G' => 3,
+		'T' => 4,
+		'P' => 5,
+		'E' => 6,
+	];
+
+	for ($i = 0; $i < $exponent[strtoupper($matches[2])]; $i++) {
+		$num = $num * 1024;
 	}
 
 	return intval($num);
