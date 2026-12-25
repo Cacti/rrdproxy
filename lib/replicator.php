@@ -552,6 +552,8 @@ function handle__request($input, $read_socket) {
 			break;
 		case 'DIFF':
 			// request the oldest DIFF file if existing
+			$runtime = microtime(true) - $rrdp_config['start'];
+
 			if ($cmd_options && is_array($cmd_options) && is_numeric($cmd_options[0])) {
 				/*
 					first argument will be used to confirm that a previous file transfer has been completed successful.
