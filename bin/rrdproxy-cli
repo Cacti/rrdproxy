@@ -1,0 +1,40 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types = 1);
+
+use Cacti\RrdProxy\Admin\AdminCliApplication;
+
+$autoloadPaths = [
+	dirname(__DIR__) . '/vendor/autoload.php',
+	dirname(__DIR__, 3) . '/autoload.php',
+];
+
+$autoloaded = false;
+
+foreach ($autoloadPaths as $autoloadPath) {
+	if (is_file($autoloadPath)) {
+		require_once $autoloadPath;
+		$autoloaded = true;
+
+		break;
+	}
+}
+
+if (!$autoloaded) {
+	fwrite(STDERR, "Error: Composer autoload.php not found.\n");
+	exit(2);
+}
+
+$app    = new AdminCliApplication();
+$result = $app->run($_SERVER['argv'] ?? ['rrdproxy-cli']);
+
+if ($result['stdout'] !== '') {
+	fwrite(STDOUT, $result['stdout']);
+}
+
+if ($result['stderr'] !== '') {
+	fwrite(STDERR, $result['stderr']);
+}
+
+exit($result['exitCode']);
