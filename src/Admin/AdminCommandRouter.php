@@ -18,10 +18,12 @@ final class AdminCommandRouter {
 	private array $aliases = [];
 
 	/**
-	 * @param ProxyContext                                           $context
-	 * @param int                                                    $startedAt
-	 * @param (callable(): array{ok: bool, message?: string})|null   $reloadCallback
-	 * @param (callable(): array<string, mixed>)|null                $runtimeStatsProvider
+	 * @param ProxyContext                                         $context
+	 * @param int                                                  $startedAt
+	 * @param (callable(): array{ok: bool, message?: string})|null $reloadCallback
+	 * @param (callable(): array<string, mixed>)|null              $runtimeStatsProvider
+	 *
+	 * @return self
 	 */
 	public static function createDefault(
 		ProxyContext $context,
@@ -31,7 +33,7 @@ final class AdminCommandRouter {
 	): self {
 		$router = new self();
 
-		$router->register('status', static function (AdminRequest $request) use ($context, $startedAt, $runtimeStatsProvider): AdminResponse {
+		$router->register('status', static function () use ($context, $startedAt, $runtimeStatsProvider): AdminResponse {
 			$config       = $context->config();
 			$status       = $context->status();
 			$runtimeStats = $runtimeStatsProvider !== null ? $runtimeStatsProvider() : [];
@@ -49,7 +51,7 @@ final class AdminCommandRouter {
 			]);
 		});
 
-		$router->register('health', static function (AdminRequest $request) use ($context): AdminResponse {
+		$router->register('health', static function () use ($context): AdminResponse {
 			$config     = $context->config();
 			$status     = $context->status();
 			$state      = is_string($status['status'] ?? null) ? $status['status'] : 'UNKNOWN';
@@ -84,13 +86,12 @@ final class AdminCommandRouter {
 			]);
 		});
 
-		$router->register('metrics', static function (AdminRequest $request) use ($context): AdminResponse {
+		$router->register('metrics', static function () use ($context): AdminResponse {
 			return AdminResponse::ok([
 				'counters' => $context->status(),
 			]);
 		});
-
-		$router->register('msr.status', static function (AdminRequest $request) use ($context): AdminResponse {
+		$router->register('msr.status', static function () use ($context): AdminResponse {
 			$config = $context->config();
 			$buffer = $context->msrBuffer();
 
@@ -101,12 +102,13 @@ final class AdminCommandRouter {
 			]);
 		});
 
-		$router->register('reload', static function (AdminRequest $request) use ($reloadCallback): AdminResponse {
+		$router->register('reload', static function () use ($reloadCallback): AdminResponse {
 			if ($reloadCallback === null) {
 				return AdminResponse::error('Reload handler is not configured.');
 			}
 
 			$result = $reloadCallback();
+
 			if (!$result['ok']) {
 				return AdminResponse::error($result['message'] ?? 'Configuration reload failed.');
 			}
@@ -127,8 +129,8 @@ final class AdminCommandRouter {
 	}
 
 	/**
-	 * @param string                                 $command
-	 * @param callable(AdminRequest): AdminResponse  $handler
+	 * @param string                                $command
+	 * @param callable(AdminRequest): AdminResponse $handler
 	 *
 	 * @return void
 	 */
