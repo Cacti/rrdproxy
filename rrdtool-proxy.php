@@ -26,6 +26,11 @@
 // do NOT run this script through a web browser
 
 use phpseclib4\Crypt\RSA;
+use Cacti\RrdProxy\Admin\AdminCommandRouter;
+use Cacti\RrdProxy\Admin\PeerCredentialAuthorizer;
+use Cacti\RrdProxy\Admin\UnixAdminClient;
+use Cacti\RrdProxy\Admin\UnixAdminServer;
+use Cacti\RrdProxy\Context\ProxyContext;
 
 if (!isset($_SERVER['argv'][0]) || isset($_SERVER['REQUEST_METHOD']) || isset($_SERVER['REMOTE_ADDR'])) {
 	die('<br><strong>This script is only meant to run at the command line.</strong>');
@@ -271,9 +276,9 @@ $rrdp_ipc_server_sockets = [];
 if ($rrdp_config['path_rrdcached']) {
 	$current_working_directory = realpath('');
 	$rrdcached_cmd             = [
-		$rrdp_config['path_rrdcached'],
-		'-l', 'unix:' . $current_working_directory . '/run/rrdcached.sock',
-		'-w', (string) $rrdp_config['rrdcache_update_cycle'],
+			$rrdp_config['path_rrdcached'],
+			'-l', 'unix:' . $current_working_directory . '/run/rrdcached.sock',
+			'-w', (string) $rrdp_config['rrdcache_update_cycle'],
 	];
 
 	if ($rrdp_config['rrdcache_update_delay']) {
@@ -362,6 +367,37 @@ if ($systemd) {
 }
 
 pcntl_signal(SIGTERM, 'rrdp_sig_handler', false);
+
+$unixAdminSocketPath = is_string($rrdp_config['admin_socket'] ?? null) && $rrdp_config['admin_socket'] !== ''
+		? $rrdp_config['admin_socket']
+		: UnixAdminClient::DEFAULT_SOCKET_PATH;
+
+$unixAdminRouter = AdminCommandRouter::createDefault(
+	ProxyContext::fromArrays(
+		$rrdp_config,
+		is_array($rrdp_status ?? null) ? $rrdp_status : [],
+		$rrdp_msr_buffer,
+	),
+	(int) $rrdp_config['start'],
+	rrdp_system__reload(...),
+	static function () use (&$rrdp_clients, &$rrdp_admin_clients, &$rrdp_config): array {
+		return [
+				'active_workers' => count($rrdp_clients),
+				'admin_clients'  => count($rrdp_admin_clients),
+				'remote_clients' => count($rrdp_config['remote_clients']),
+				'remote_proxies' => count($rrdp_config['remote_proxies']),
+		];
+	},
+);
+
+$unixAdminAuthorizer = PeerCredentialAuthorizer::forServiceUser('cacti');
+$unixAdminServer     = new UnixAdminServer($unixAdminSocketPath, $unixAdminRouter, $unixAdminAuthorizer);
+$unixAdminServer->start();
+$unixAdminSocket     = $unixAdminServer->socket();
+$unixAdminResourceId = $unixAdminSocket !== null ? rrdp_system__get_resource_id($unixAdminSocket) : null;
+
+rrd_system__system_boolean_message('init: unix admin socket ' . $unixAdminSocketPath, $unixAdminSocket !== null, true);
+
 fwrite($startup[1], '1');
 fclose($startup[1]);
 
@@ -384,6 +420,10 @@ while ($__server_listening) {
 		$read[0] = $rrdp_client;
 	}
 	$read[1] = $rrdp_admin;
+
+	if ($unixAdminSocket !== null) {
+		$read[] = $unixAdminSocket;
+	}
 
 	// and then check child processes
 	foreach ($rrdp_clients as $child_pid => $client) {
@@ -413,9 +453,20 @@ while ($__server_listening) {
 
 	pcntl_signal_dispatch();
 
+	if (rrdp_system__reload_flag()) {
+		rrdp_system__reload_flag(false);
+		rrdp_system__reload();
+	}
+
 	if ($ready) {
 		foreach ($read as $read_socket_index => $read_socket) {
 			$read_socket_resource_id = rrdp_system__get_resource_id($read_socket);
+
+			if ($unixAdminResourceId !== null && $read_socket_resource_id === $unixAdminResourceId) {
+				$unixAdminServer->acceptOnce();
+
+				continue;
+			}
 
 			if ($read_socket_resource_id == $rrdp_client_resource_id) {
 				// a default client is trying to connect
@@ -425,35 +476,35 @@ while ($__server_listening) {
 
 					// verify authorization
 					if (array_key_exists($ip, $rrdp_config['remote_clients']) === true) {
-                        // setup IPC
-                        if (@socket_create_pair(AF_UNIX, SOCK_STREAM, 0, $ipc_sockets) === false) {
-                            if ($socket_descriptor instanceof Socket) {
-                                @socket_close($socket_descriptor);
-                            }
-                            rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Unable to create IPC socket pair for client [IP: ' . $ip . '].', 'SYS', SEVERITY_LEVEL_ERROR);
-                        } else {
-                            [$ipc_socket_parent, $ipc_socket_child] = $ipc_sockets;
-                            $socket_resource_id                     = rrdp_system__get_resource_id($ipc_socket_child);
+						// setup IPC
+						if (@socket_create_pair(AF_UNIX, SOCK_STREAM, 0, $ipc_sockets) === false) {
+							if ($socket_descriptor instanceof Socket) {
+								@socket_close($socket_descriptor);
+							}
+							rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Unable to create IPC socket pair for client [IP: ' . $ip . '].', 'SYS', SEVERITY_LEVEL_ERROR);
+						} else {
+							[$ipc_socket_parent, $ipc_socket_child] = $ipc_sockets;
+							$socket_resource_id                     = rrdp_system__get_resource_id($ipc_socket_child);
 
-                            // fork a child process for that connection
-                            $pid = handle_child_processes($ipc_sockets, 3, $rrdp_client, $socket_descriptor);
+							// fork a child process for that connection
+							$pid = handle_child_processes($ipc_sockets, 3, $rrdp_client, $socket_descriptor);
 
-                            if ($pid > 0) {
-                                $rrdp_clients[$pid]['ip']              = $ip;
-                                $rrdp_clients[$pid]['ipc']             = $socket_resource_id;
-                                $rrdp_clients[$pid]['type']            = 'C';
-                                $rrdp_clients[$pid]['client_socket']   = $socket_descriptor;
-                                $rrdp_ipc_sockets[$socket_resource_id] = $ipc_sockets;
+							if ($pid > 0) {
+								$rrdp_clients[$pid]['ip']              = $ip;
+								$rrdp_clients[$pid]['ipc']             = $socket_resource_id;
+								$rrdp_clients[$pid]['type']            = 'C';
+								$rrdp_clients[$pid]['client_socket']   = $socket_descriptor;
+								$rrdp_ipc_sockets[$socket_resource_id] = $ipc_sockets;
 
-                                rrdp_system__update('max_client_connections');
-                                rrdp_system__logging(LOGGING_LOCATION_BUFFERED, '#' . $socket_resource_id . ' Default connection request [IP: ' . $ip . '] granted.', 'ACL', SEVERITY_LEVEL_DEBUG);
-                            }
-                        }
-                    }else {
-						    @socket_write($socket_descriptor, 'ERROR: Access denied.' . NL);
-						    @socket_close($socket_descriptor);
-						    rrdp_system__count('connections_refused');
-						    rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Client connection request [IP: ' . $ip . '] rejected.', 'ACL', SEVERITY_LEVEL_WARNING);
+								rrdp_system__update('max_client_connections');
+								rrdp_system__logging(LOGGING_LOCATION_BUFFERED, '#' . $socket_resource_id . ' Default connection request [IP: ' . $ip . '] granted.', 'ACL', SEVERITY_LEVEL_DEBUG);
+							}
+						}
+					} else {
+						@socket_write($socket_descriptor, 'ERROR: Access denied.' . NL);
+						@socket_close($socket_descriptor);
+						rrdp_system__count('connections_refused');
+						rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Client connection request [IP: ' . $ip . '] rejected.', 'ACL', SEVERITY_LEVEL_WARNING);
 					}
 				} else {
 					rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Critical: Maximum number of client connections has been exhausted. Check system setup ("ulimit -n")!', 'SYS', SEVERITY_LEVEL_ALERT);
@@ -791,7 +842,7 @@ function rrdp_msr__block_write() {
 						if ($fp !== false) {
 							@chmod($msr_file, 0600);
 							$stat        = fstat($fp);
-							$size_before = $stat === false ? false : $stat['size'];
+							$size_before = $stat                === false ? false : $stat['size'];
 							$written     = fwrite($fp, $buffer) === strlen($buffer) && fflush($fp);
 
 							// roll a partial append back so the next attempt writes the block exactly once
@@ -826,6 +877,63 @@ function rrdp_msr__block_write() {
 }
 
 // ####################################   INTERNAL FUNCTIONS   ####################################
+
+/**
+ * Tracks whether a SIGHUP configuration reload has been requested.
+ *
+ * @param bool|null $newValue
+ *
+ * @return bool
+ */
+function rrdp_system__reload_flag(?bool $newValue = null): bool {
+	static $reloadRequested = false;
+
+	if ($newValue !== null) {
+		$reloadRequested = $newValue;
+	}
+
+	return $reloadRequested;
+}
+
+/**
+ * Reloads client allowlists, cluster peer definitions, and RSA key material
+ * without disconnecting active sessions.
+ *
+ * @return array{ok: bool, message?: string}
+ */
+function rrdp_system__reload(): array {
+	global $rrdp_config;
+
+	$loadRegistry = static function (string $path, string $varName): array {
+		if (!is_file($path)) {
+			return [];
+		}
+
+		include $path;
+		$defined = get_defined_vars();
+		$value   = $defined[$varName] ?? null;
+
+		return is_array($value) ? $value : [];
+	};
+
+	$rrdp_config['remote_clients'] = $loadRegistry('./include/clients', 'rrdp_remote_clients');
+	$rrdp_config['remote_proxies'] = $loadRegistry('./include/proxies', 'rrdp_remote_proxies');
+
+	rrdp_system__encryption_init();
+
+	$message = sprintf(
+		'Reloaded %d client(s), %d peer(s), and RSA key material.',
+		count($rrdp_config['remote_clients']),
+		count($rrdp_config['remote_proxies']),
+	);
+
+	rrdp_system__logging(LOGGING_LOCATION_BUFFERED, $message, 'SYS', SEVERITY_LEVEL_NOTIFICATION);
+
+	return [
+			'ok'      => true,
+			'message' => $message,
+	];
+}
 
 /**
  * Runs periodic (every 30s) health checks: monitors RRA/MSR filesystem disk
@@ -1287,12 +1395,12 @@ function rrdp_system__convert2bytes($val) {
 
 	// Each unit is a further factor of 1024 above the previous one.
 	$exponent = [
-		'K' => 1,
-		'M' => 2,
-		'G' => 3,
-		'T' => 4,
-		'P' => 5,
-		'E' => 6,
+			'K' => 1,
+			'M' => 2,
+			'G' => 3,
+			'T' => 4,
+			'P' => 5,
+			'E' => 6,
 	];
 
 	for ($i = 0; $i < $exponent[strtoupper($matches[2])]; $i++) {
@@ -1626,7 +1734,7 @@ function rrdp_cmd__reset($socket) {
  * session to privileged mode, after verifying the enable password if one is
  * configured.
  *
- * @param resource|\Socket $socket
+ * @param resource|\Socket   $socket
  * @param array<int, string> $args
  *
  * @return void
@@ -1654,7 +1762,7 @@ function rrdp_cmd__enable($socket, $args) {
 			rrdp_system__socket_write($socket, '% Privileged mode is restricted to localhost only' . NL);
 		}
 	} else {
-		$failures = ($rrdp_admin_clients[$socket_resource_id]['enable_failures'] ?? 0) + 1;
+		$failures                                                   = ($rrdp_admin_clients[$socket_resource_id]['enable_failures'] ?? 0) + 1;
 		$rrdp_admin_clients[$socket_resource_id]['enable_failures'] = $failures;
 
 		rrdp_system__logging(LOGGING_LOCATION_BUFFERED, 'Admin session #' . $socket_resource_id . ' failed to enter privileged mode', 'SYS', SEVERITY_LEVEL_WARNING);
@@ -1728,13 +1836,13 @@ function rrdp_cmd__quit($socket, $args) {
  * stops RRDCached, terminates all child processes, closes every socket, and
  * exits the process.
  *
- * @param resource|\Socket|string $socket
+ * @param resource|\Socket|string  $socket
  * @param array<int, string>|false $args
  *
  * @return void
  */
 function rrdp_cmd__shutdown($socket, $args) {
-	global $rrdp_clients, $rrdp_admin_clients, $rrdp_ipc_sockets, $rrdp_client, $rrdp_admin, $rrdcached_pid, $microtime_start, $rrdp_process_types, $systemd;
+	global $rrdp_clients, $rrdp_admin_clients, $rrdp_ipc_sockets, $rrdp_client, $rrdp_admin, $rrdcached_pid, $microtime_start, $rrdp_process_types, $systemd, $unixAdminServer;
 
 	if (!$args) {
 		$socket_resource_id = $socket === 'SIGTERM' ? null : rrdp_system__get_resource_id($socket);
@@ -1800,6 +1908,11 @@ function rrdp_cmd__shutdown($socket, $args) {
 			socket_close($rrdp_admin);
 			rrd_system__system_boolean_message('close: Service socket', true, false);
 
+			if ($unixAdminServer instanceof UnixAdminServer) {
+				$unixAdminServer->close();
+				rrd_system__system_boolean_message('close: Unix admin socket', true, false);
+			}
+
 			foreach ($rrdp_admin_clients as $index => $rrdp_admin_client) {
 				if ($socket === 'SIGTERM') {
 					@socket_write($rrdp_admin_client['socket'], 'SIGTERM received. Proxy server is shutting down.' . NL);
@@ -1825,8 +1938,8 @@ function rrdp_cmd__shutdown($socket, $args) {
  * help text) for the current privilege level, or for a specific command's `?`
  * subtree when $root is given.
  *
- * @param resource|\Socket        $socket
- * @param array<int, string>|false $args
+ * @param resource|\Socket           $socket
+ * @param array<int, string>|false   $args
  * @param array<string, mixed>|false $root
  *
  * @return void
@@ -2076,25 +2189,25 @@ function rrdp_cmd__show_version($systemd = false) {
 	$rrdp_address = (($rrdp_config['address'] != '0.0.0.0' & $rrdp_config['address'] != '::') ? $rrdp_config['address'] : 'any');
 
 	$sockets = ' Open Sockets: '
-		. NL . sprintf(' Administration: [ %-20s :%-5s ]', 'localhost', $rrdp_config['port_admin'])
-		. NL . sprintf(' Clients:        [ %-20s :%-5s ]', $rrdp_address, $rrdp_config['port_client']);
+			. NL . sprintf(' Administration: [ %-20s :%-5s ]', 'localhost', $rrdp_config['port_admin'])
+			. NL . sprintf(' Clients:        [ %-20s :%-5s ]', $rrdp_address, $rrdp_config['port_client']);
 
 	if ($systemd === false) {
 		$output = rrdp_get_cacti_proxy_logo()
-			. NL . ' RRDtool Proxy Server v' . RRDP_VERSION
-			. NL . ' ' . COPYRIGHT_YEARS
-			. NL . " {$rrdp_config['name']} uptime is $days days, $hours hours, $minutes minutes, $seconds seconds"
-			. NL . ' Server IP ' . gethostbyname(php_uname('n'))
-			. NL . ' Memory usage ' . $memory_usage . ' % (' . $memory_used . ' of ' . $memory_limit . ' bytes)'
-			. NL . ' Fingerprint ' . $rrdp_config['encryption']['public_key_fingerprint']
-			. NL . ' Processes: rrdp (' . posix_getpid() . ')'
-			. NL . "              |_ replication master ($rrdp_repl_master_pid)"
-			. NL . "              |_ replication slave  ($rrdp_repl_slave_pid)"
-			. NL
-			. NL . ' Session usage (' . __sizeof($rrdp_clients) . '/' . $rrdp_config['max_cnn'] . ')'
-			. NL
-			. NL . $sockets
-			. NL;
+				. NL . ' RRDtool Proxy Server v' . RRDP_VERSION
+				. NL . ' ' . COPYRIGHT_YEARS
+				. NL . " {$rrdp_config['name']} uptime is $days days, $hours hours, $minutes minutes, $seconds seconds"
+				. NL . ' Server IP ' . gethostbyname(php_uname('n'))
+				. NL . ' Memory usage ' . $memory_usage . ' % (' . $memory_used . ' of ' . $memory_limit . ' bytes)'
+				. NL . ' Fingerprint ' . $rrdp_config['encryption']['public_key_fingerprint']
+				. NL . ' Processes: rrdp (' . posix_getpid() . ')'
+				. NL . "              |_ replication master ($rrdp_repl_master_pid)"
+				. NL . "              |_ replication slave  ($rrdp_repl_slave_pid)"
+				. NL
+				. NL . ' Session usage (' . __sizeof($rrdp_clients) . '/' . $rrdp_config['max_cnn'] . ')'
+				. NL
+				. NL . $sockets
+				. NL;
 	} else {
 		$output = $sockets;
 	}
@@ -2339,7 +2452,7 @@ function rrdp_cmd__set_cluster($socket, $args) {
 function rrdp_cmd__set_client($socket, $args) {
 	global $rrdp_config;
 
-	$action = array_shift($args);
+	$action  = array_shift($args);
 	$clients = $rrdp_config['remote_clients'];
 
 	switch ($action) {
@@ -2568,18 +2681,18 @@ function handle_child_processes($ipc_sockets, $type, $ssock = false, $arg1 = fal
 
 	$pid = pcntl_fork();
 
-    if ($pid === -1) {
-        // === fork failed ===
-        return \Cacti\RrdProxy\Process\ForkErrorHandler::handle(
-                $ipc_socket_parent,
-                $ipc_socket_child,
-                $arg1,
-                static function (string $message): void {
-                    __logging(LOGGING_LOCATION_BUFFERED, $message, 'SYS', SEVERITY_LEVEL_ERROR);
-                },
-                (int) $type,
-        );
-    }
+	if ($pid === -1) {
+		// === fork failed ===
+		return \Cacti\RrdProxy\Process\ForkErrorHandler::handle(
+			$ipc_socket_parent,
+			$ipc_socket_child,
+			$arg1,
+			static function (string $message): void {
+				__logging(LOGGING_LOCATION_BUFFERED, $message, 'SYS', SEVERITY_LEVEL_ERROR);
+			},
+			(int) $type,
+		);
+	}
 
 	if ($pid === 0) {
 		// === child ===
@@ -2680,13 +2793,13 @@ function display_version() {
 function display_help() {
 	display_version();
 	$output = NL . 'Usage: rrdtool-proxy.php [-w|--wizard] [-v|--version] [-h|--help] [-f|--force] [-s|--systemd]' . NL
-		. NL . 'Optional:'
-		. NL . '    -v --version   - Display the version of RRDtool Proxy Server'
-		. NL . '    -h --help      - Display this help'
-		. NL . '    -w --wizard    - Start Configuration Wizard'
-		. NL . '    -f --force     - Allow multiple proxy instances running on a single server'
-		. NL . '    -s --systemd   - Adjust output messages for systemd'
-		. NL . NL;
+			. NL . 'Optional:'
+			. NL . '    -v --version   - Display the version of RRDtool Proxy Server'
+			. NL . '    -h --help      - Display this help'
+			. NL . '    -w --wizard    - Start Configuration Wizard'
+			. NL . '    -f --force     - Allow multiple proxy instances running on a single server'
+			. NL . '    -s --systemd   - Adjust output messages for systemd'
+			. NL . NL;
 	fwrite(STDOUT, $output);
 }
 
@@ -2705,8 +2818,8 @@ function init_wizard() {
 
 // signal handler
 /**
- * Process signal handler: triggers a graceful shutdown on SIGTERM and ignores
- * SIGHUP/SIGUSR1 and any other signal.
+ * Process signal handler: triggers a graceful shutdown on SIGTERM, marks a
+ * configuration reload on SIGHUP, and ignores SIGUSR1 and any other signal.
  *
  * @param int $signo
  *
@@ -2720,6 +2833,9 @@ function rrdp_sig_handler($signo) {
 
 			break;
 		case SIGHUP:
+			rrdp_system__reload_flag(true);
+
+			break;
 		case SIGUSR1:
 			break;
 		default:
@@ -2734,10 +2850,10 @@ function rrdp_sig_handler($signo) {
  */
 function rrdp_get_cacti_proxy_logo() {
 	return
-		  NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . '    ___           _   _  ' . ANSI_RESET . '   __    __    ___     ___                     '
-		. NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . '   / __\__ _  ___| |_(_) ' . ANSI_RESET . '  /__\  /__\  /   \   / _ \_ __ _____  ___   _ '
-		. NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . '  / /  / _` |/ __| __| | ' . ANSI_RESET . ' / \// / \// / /\ /  / /_)/ \'__/ _ \ \/ / | | |'
-		. NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . ' / /__| (_| | (__| |_| | ' . ANSI_RESET . '/ _  \/ _  \/ /_//  / ___/| | | (_) >  <| |_| |'
-		. NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . ' \____/\__,_|\___|\__|_| ' . ANSI_RESET . '\/ \_/\/ \_/___,\'   \/    |_|  \___/_/\_\\___, |'
-		. NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . '                         ' . ANSI_RESET . '                                         |___/ ';
+			NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . '    ___           _   _  ' . ANSI_RESET . '   __    __    ___     ___                     '
+			. NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . '   / __\__ _  ___| |_(_) ' . ANSI_RESET . '  /__\  /__\  /   \   / _ \_ __ _____  ___   _ '
+			. NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . '  / /  / _` |/ __| __| | ' . ANSI_RESET . ' / \// / \// / /\ /  / /_)/ \'__/ _ \ \/ / | | |'
+			. NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . ' / /__| (_| | (__| |_| | ' . ANSI_RESET . '/ _  \/ _  \/ /_//  / ___/| | | (_) >  <| |_| |'
+			. NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . ' \____/\__,_|\___|\__|_| ' . ANSI_RESET . '\/ \_/\/ \_/___,\'   \/    |_|  \___/_/\_\\___, |'
+			. NL . '# ' . ANSI_BOLD . ANSI_GREEN_FG . '                         ' . ANSI_RESET . '                                         |___/ ';
 }
