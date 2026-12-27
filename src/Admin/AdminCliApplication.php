@@ -197,6 +197,7 @@ Commands:
   health        Nagios/systemd health check (0=OK, 1=Degraded, 2=Critical)
   metrics       Show internal proxy counters
   msr status    Show MSR buffer and sync state
+  rra audit [--orphans] [--stale-days=<days>]  Scan RRA storage for stale files
   reload        Reload configuration and ACLs
 
 TEXT;

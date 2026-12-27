@@ -119,6 +119,38 @@ final class AdminCommandRouter {
 			]);
 		});
 
+		$router->register('rra.audit', static function (AdminRequest $request) use ($context): AdminResponse {
+			$config  = $context->config();
+			$rraPath = $config['path_rra'] ?? null;
+
+			if (!is_string($rraPath) || $rraPath === '') {
+				return AdminResponse::error('RRA path (path_rra) is not configured.');
+			}
+
+			$orphansOnly = false;
+			$staleDays   = null;
+
+			$tokens = preg_split('/\s+/', trim($request->command)) ?: [];
+			foreach ($tokens as $token) {
+				if ($token === '--orphans') {
+					$orphansOnly = true;
+				} elseif (str_starts_with($token, '--stale-days=')) {
+					$days = substr($token, 13);
+					if (ctype_digit($days)) {
+						$staleDays = (int) $days;
+					}
+				}
+			}
+
+			try {
+				$result = (new RraAuditor())->audit($rraPath, $orphansOnly, $staleDays);
+
+				return AdminResponse::ok($result);
+			} catch (\RuntimeException $e) {
+				return AdminResponse::error($e->getMessage());
+			}
+		});
+
 		// Aliases for classic CLI parity
 		$router->registerAlias('show version', 'status');
 		$router->registerAlias('show counters', 'metrics');
@@ -144,7 +176,16 @@ final class AdminCommandRouter {
 	}
 
 	public function dispatch(AdminRequest $request): AdminResponse {
-		$normalized = $this->normalizeCommand($request->command);
+		$commandParts = [];
+		foreach (preg_split('/\s+/', trim($request->command)) ?: [] as $token) {
+			if (str_starts_with($token, '-')) {
+				break;
+			}
+
+			$commandParts[] = $token;
+		}
+
+		$normalized = $this->normalizeCommand(implode(' ', $commandParts));
 		$resolved   = $this->aliases[$normalized] ?? $normalized;
 
 		if (!isset($this->handlers[$resolved])) {
