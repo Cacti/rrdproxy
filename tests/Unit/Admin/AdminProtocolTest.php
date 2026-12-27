@@ -25,7 +25,8 @@ final class AdminProtocolTest extends TestCase {
 
 	public function testRequestRejectsEmptyCommand(): void {
 		$this->expectException(InvalidArgumentException::class);
-		new AdminRequest('   ');
+		$request = new AdminRequest('   ');
+		self::fail('Expected InvalidArgumentException for command: ' . $request->command);
 	}
 
 	public function testResponseOkAndErrorRoundTrip(): void {
