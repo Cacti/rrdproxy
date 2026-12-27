@@ -110,6 +110,7 @@ $config         = [
 	'logging_severity_buffered' => 0, 'logging_severity_snmp' => 0, 'logging_severity_console' => 0,
 	'logging_severity_terminal' => 0, 'logging_category_terminal' => 'all', 'logging_category_console' => 'all',
 	'enable_password'           => password_hash('Fixture123', PASSWORD_DEFAULT),
+	'admin_socket'              => $daemon . '/run/admin.sock',
 ];
 file_put_contents($daemon . '/include/config', '<?php $rrdp_config = ' . var_export($config, true) . ';');
 $peers = '<?php $rrdp_remote_proxies = ["127.0.0.2" => ["port" => 40302]];';
