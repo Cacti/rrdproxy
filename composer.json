@@ -42,7 +42,7 @@
         "friendsofphp/php-cs-fixer": "^3.86",
         "overtrue/phplint": "^9.6",
         "phpstan/phpstan": "^2.1",
-        "phpunit/phpunit": "^11.0"
+        "phpunit/phpunit": "^13.5"
     },
     "suggest": {
         "friendsofphp/php-cs-fixer": "^3.13"
