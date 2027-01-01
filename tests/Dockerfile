@@ -1,6 +1,6 @@
 ARG PHP_VERSION=8.4
 ARG PHP_IMAGE=php:${PHP_VERSION}-cli
-FROM composer:2@sha256:faffbcaa22e8687143d4d26d474105f78a9ab13cd2835e3292b52d2768d75e50 AS composer
+FROM composer:2@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS composer
 FROM ${PHP_IMAGE}
 
 RUN apt-get update \
